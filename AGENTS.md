@@ -40,6 +40,11 @@ against a local server; see `.agents/skills/verify-snaffle/SKILL.md`):
 .agents/skills/verify-snaffle/scripts/verify.sh all
 ```
 
+Skills live in `.agents/skills/<name>/`, which Codex and other agents read.
+Claude Code reads only `.claude/skills/`, so each skill also has a relative
+symlink there: `.claude/skills/<name>` -> `../../.agents/skills/<name>`. A new
+skill needs both.
+
 One class, or one method:
 
 ```bash

@@ -108,6 +108,7 @@ tests/         One unittest module per source module.
 docs/          All documentation. Start at docs/README.md.
 .github/       CI: lint, format, ty, tests on every supported Python, wheel build.
 .agents/       Project skills for coding agents (verify-snaffle).
+.claude/       A symlink per skill in .agents/, for Claude Code.
 ```
 
 The package is fully typed and ships a PEP 561 `py.typed` marker, so downstream
