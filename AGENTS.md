@@ -7,50 +7,40 @@ or the defences against a hostile server (terminal escaping, redaction).
 
 ## Commands
 
-Run everything from the repository root through uv. Sync exactly as CI does:
+Run everything from the repository root through uv. Use a Python version CI
+tests (see Gotchas). Sync once per worktree and again when `pyproject.toml`,
+`uv.lock` or the interpreter changes, or if you recreate `.venv`.
 
 ```bash
 uv sync --locked --group dev --extra speedups
 ```
 
-The README's shorter `uv sync --group dev` uninstalls brotli, and
+The README's shorter `uv sync --group dev` uninstalls Brotli, and
 `TestSpeedupsExtra` then skips without failing.
 
-The pre-PR gate. CI runs these on Python 3.10 to 3.14, then checks that the
-built wheel ships `snaffle/py.typed`:
+Between edits, reuse that environment with `uv run --no-sync`. Run the affected
+test class or method. Save the build for the final check.
 
 ```bash
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
-uv run python -X dev -W error -m unittest discover tests
-uv build
+uv run --no-sync python -X dev -W error -m unittest tests.test_http_client.TestRetryPolicy
+uv run --no-sync python -X dev -W error -m unittest tests.test_http_client.TestRetryWithoutASocket.test_post_is_retried_when_the_connection_never_opens
 ```
 
-CI's `changelog` job runs once, against the merge-base with `origin/main`:
+Before a PR, run the full gate once. `verify.sh all` includes the locked sync,
+Ruff lint and format checks, ty, the full `unittest` suite with `-X dev -W error`,
+the changelog check against the merge-base with `origin/main`, `uv build` and
+the wheel check for `snaffle/py.typed`. It also runs `snaffle GET` against a
+local server and keeps evidence (see `.agents/skills/verify-snaffle/SKILL.md`).
 
 ```bash
-.agents/skills/verify-snaffle/scripts/changelog.sh
-```
-
-End-to-end check with kept evidence (the gate above, then `snaffle GET`
-against a local server; see `.agents/skills/verify-snaffle/SKILL.md`):
-
-```bash
-.agents/skills/verify-snaffle/scripts/verify.sh all
+artifacts=$(mktemp -d) &&
+  VERIFY_ARTIFACTS="$artifacts" .agents/skills/verify-snaffle/scripts/verify.sh all
 ```
 
 Skills live in `.agents/skills/<name>/`, which Codex and other agents read.
 Claude Code reads only `.claude/skills/`, so each skill also has a relative
 symlink there: `.claude/skills/<name>` -> `../../.agents/skills/<name>`. A new
 skill needs both.
-
-One class, or one method:
-
-```bash
-uv run python -X dev -W error -m unittest tests.test_http_client.TestRetryPolicy
-uv run python -X dev -W error -m unittest tests.test_http_client.TestRetryWithoutASocket.test_post_is_retried_when_the_connection_never_opens
-```
 
 The runner is `unittest` and the only type checker is `ty`; `pytest` and `mypy`
 are not installed. Keep `types-requests` out too: requests 2.34 ships its own
