@@ -1,15 +1,14 @@
 ---
 name: verify-snaffle
-description: Verify Snaffle, the `requests`-based HTTP CLI and `HTTPClient` library, by running CI's gate and driving `snaffle GET` against a local server this skill starts. Use after changing src/, tests, packaging or the lockfile, or when you need evidence that the CLI still talks HTTP correctly.
+description: Verify Snaffle's CLI and HTTPClient library with the local gate and real GET and POST requests on loopback. Use after changing src/, tests, packaging or the lockfile, or when you need evidence that the CLI still talks HTTP correctly.
 ---
 
 # verify-snaffle
 
-Snaffle is a short-lived CLI (`snaffle <METHOD> <url>`) and the
-importable `HTTPClient`. There is no long-running app: launch means
-`uv sync --locked --group dev --extra speedups`, and each drive is one
-`snaffle` process against a `python3 -m http.server` the script starts on a free
-127.0.0.1 port, so runs never touch the network or each other.
+Snaffle is a short-lived CLI (`snaffle <METHOD> <url>`) and the importable
+`HTTPClient`. Run from the repository root with a Python version CI tests.
+The CLI drive starts its own HTTP server on 127.0.0.1. The server binds a
+free port and reports it before the first request.
 
 ## Launch
 
@@ -28,23 +27,27 @@ interpreter. Run it first whenever a result looks odd. `all` stops if it fails.
 
 ```bash
 .agents/skills/verify-snaffle/scripts/verify.sh test     # ruff, format, ty, unittest -X dev -W error, changelog, build + py.typed
-.agents/skills/verify-snaffle/scripts/verify.sh cli      # snaffle --help, GET 200, GET 404 on a local server
+.agents/skills/verify-snaffle/scripts/verify.sh cli      # help, GET 200, GET 404, verbose POST 201
 .agents/skills/verify-snaffle/scripts/verify.sh all      # doctor, test, cli, cleanup
 ```
 
-`cli` serves `hello.txt` (its body names the run id) and asserts that
-`snaffle GET` exits 0, prints `Status Code: 200` and the exact body, and that
-the server log saw the request. It also asserts that a 404 exits 1 and prints
-`Error: HTTP error occurred: 404` (on stdout, not stderr).
+`cli` checks help, a GET whose body names the run, and the 404 error on
+stdout. A verbose POST must send the JSON and both headers to the server
+once. The CLI must redact the synthetic credential and keep the trace header
+visible. See [HTTP CLI](features/http-cli.md) for the assertions.
 
-`RESULT: PASS` means every check passed.
+`RESULT: PASS` means every check in the selected step passed without skips.
+The test gate prints the name and reason for each skip. Skipping
+`TestSpeedupsExtra` fails the gate. Other skips give `RESULT: PASS with SKIP`
+when the remaining checks pass.
 
 ## Evidence
 
 Every step leaves `<name>.cmd`, `.stdout`, `.stderr` and `.exit` under
 `/tmp/snaffle-verify/<run-id>/` (override with `VERIFY_RUN` or
 `VERIFY_ARTIFACTS`), plus `server.log`, the served `www/` and the built
-`dist/`. Quote the `RESULT:` line and the `Ran N tests` line.
+`dist/`. Use a fresh `VERIFY_ARTIFACTS` directory per run. Quote the
+`RESULT:` line, the `Ran N tests` line and any `SKIP` lines.
 
 The test step also fails on any `ResourceWarning` in the unittest output,
 because `-W error` does not fail the run on an unclosed socket (see `AGENTS.md`).
@@ -76,8 +79,10 @@ step and CI's `changelog` job run it.
 
 ## Cleanup
 
-`verify.sh cleanup` (also run by `all`, and by `cli` itself) kills only the
-server PID recorded in `server.pid`. Evidence stays.
+`cli` and `all` stop the server they started and wait for it to exit. The
+launching shell keeps its child PID in memory and also runs cleanup on exit.
+A separate `verify.sh cleanup` has no child to stop. It ignores old PID files
+and leaves evidence in place.
 
 ## Feature map
 

@@ -16,7 +16,8 @@ uv sync --locked --group dev --extra speedups
 ```
 
 The README's shorter `uv sync --group dev` uninstalls Brotli, and
-`TestSpeedupsExtra` then skips without failing.
+`TestSpeedupsExtra` then skips in plain unittest runs. The local gate fails
+on that skip.
 
 Between edits, reuse that environment with `uv run --no-sync`. Run the affected
 test class or method. Save the build for the final check.
@@ -37,8 +38,9 @@ uv run --no-sync python -B -X dev -W error -m unittest tests.test_http_client.Te
 Before a PR, run the full gate once. `verify.sh all` includes the locked sync,
 Ruff lint and format checks, ty, the full `unittest` suite with `-X dev -W error`,
 the changelog check against the merge-base with `origin/main`, `uv build` and
-the wheel check for `snaffle/py.typed`. It also runs `snaffle GET` against a
-local server and keeps evidence (see `.agents/skills/verify-snaffle/SKILL.md`).
+the wheel check for `snaffle/py.typed`. It also runs GET and verbose POST
+against a local server and keeps evidence (see
+`.agents/skills/verify-snaffle/SKILL.md`).
 
 ```bash
 artifacts=$(mktemp -d) &&
