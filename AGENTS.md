@@ -26,6 +26,14 @@ uv run --no-sync python -X dev -W error -m unittest tests.test_http_client.TestR
 uv run --no-sync python -X dev -W error -m unittest tests.test_http_client.TestRetryWithoutASocket.test_post_is_retried_when_the_connection_never_opens
 ```
 
+For a one-off check in a disposable worktree, add `-B` to stop the test runner
+from writing `.pyc` files. Child processes can still write them. Leave `-B` out
+between edits so Python can cache bytecode for the next run.
+
+```bash
+uv run --no-sync python -B -X dev -W error -m unittest tests.test_http_client.TestRetryPolicy
+```
+
 Before a PR, run the full gate once. `verify.sh all` includes the locked sync,
 Ruff lint and format checks, ty, the full `unittest` suite with `-X dev -W error`,
 the changelog check against the merge-base with `origin/main`, `uv build` and
