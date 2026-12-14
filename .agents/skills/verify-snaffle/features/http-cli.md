@@ -1,21 +1,36 @@
 # HTTP CLI
 
-## Sub-features
+## What the real console script checks
 
-- `snaffle GET <url>` prints status, headers and body; HTTP errors exit 1.
-- `--help`. Not driven yet: POST, PUT, PATCH, DELETE, HEAD, OPTIONS, `-H`, `-d`, `--progress`, retries.
+`verify.sh cli` runs each command in its own process. It bypasses proxies
+for 127.0.0.1 and ignores the user's netrc file during the drive.
 
-## How to get to it (user POV)
+- `--help` exits 0 and lists GET.
+- `GET /hello.txt` exits 0 and prints status 200 and the run's body line.
+- `GET /missing` exits 1 and prints the 404 error on stdout. The server
+  log must show both GET requests.
+- `POST /items` sends JSON with `-d` and two headers with repeated `-H`.
+  [The server](../scripts/server.py) checks the decoded body, content type,
+  synthetic bearer credential and trace header before returning 201.
+  Exactly one POST must reach it. The CLI must exit 0 and print the status
+  and created flag. Its verbose request line must show `<redacted>` for
+  Authorization and keep X-Trace visible. Neither output stream may contain
+  the synthetic token. The recorded command includes the test input.
 
-`uv run snaffle GET https://example.com`.
+## Check proxy isolation
 
-## Driving it with verify.sh
+`TestCLIDrive` in `tests/test_verify.py` runs the drive with a dead proxy
+and no inherited bypass. To repeat it from the shell, run the following.
 
-`verify.sh cli` against a local `http.server`. End state: the GET prints
-`Status Code: 200` and the served body, the server log shows the request, and
-`/missing` exits 1 with the 404 error.
+```bash
+HTTP_PROXY=http://127.0.0.1:1 http_proxy=http://127.0.0.1:1 NO_PROXY= no_proxy= \
+  .agents/skills/verify-snaffle/scripts/verify.sh cli
+```
 
-## Gotchas
+## Limits
 
-- Error messages go to stdout, not stderr.
-- The server is plain HTTP on 127.0.0.1; TLS, redirects and hostile-server escaping are covered by unit tests only.
+The drive uses plain HTTP. It does not exercise TLS, other verbs, progress,
+redirects or retries. `tests/test_cli.py` checks terminal escaping with a
+fake terminal and mocked responses. `tests/test_main.py` runs
+`python -m snaffle` against loopback to check stdout encoding.
+See [Python client](http-client.md) for the library checks.

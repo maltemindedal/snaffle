@@ -4,7 +4,7 @@
 set -uo pipefail
 
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-RUN_ID="${VERIFY_RUN:-$(date +%Y%m%d-%H%M%S)}"
+RUN_ID="${VERIFY_RUN:-$(date +%Y%m%d-%H%M%S)-$$}"
 ART="${VERIFY_ARTIFACTS:-/tmp/snaffle-verify/$RUN_ID}"
 mkdir -p "$ART"
 cd "$ROOT" || exit 1
@@ -33,6 +33,7 @@ gate() {
 
 FAILED=0
 SKIPPED=0
+SERVER_PID=
 
 doctor_common() {
   echo "artifacts: $ART"
@@ -59,9 +60,12 @@ test_gate() {
   gate lint uv run --no-sync ruff check .
   gate format uv run --no-sync ruff format --check .
   gate ty uv run --no-sync ty check
-  gate unittest uv run --no-sync python -X dev -W error -m unittest discover tests
-  expect "unittest reports OK" "$ART/unittest.stderr" '^OK'
+  gate unittest uv run --no-sync python -X dev -W error -m tests._verify discover tests
+  if [ "$(cat "$ART/unittest.exit")" = 0 ]; then
+    expect "unittest reports OK" "$ART/unittest.stderr" '^OK'
+  fi
   grep -E '^Ran [0-9]+ tests' "$ART/unittest.stderr" | sed 's/^/  /'
+  if grep '^SKIP ' "$ART/unittest.stderr"; then SKIPPED=1; fi
   if grep -E 'ResourceWarning' "$ART/unittest.stderr" >/dev/null; then echo "  FAIL unclosed-resource warning in test output"; FAILED=1; fi
   gate changelog "$ROOT/.agents/skills/verify-snaffle/scripts/changelog.sh"
   rm -rf "$ART/dist"
@@ -71,16 +75,26 @@ test_gate() {
 
 # The real user path: `snaffle <METHOD> <url>` against a local server this run starts.
 cli() {
+  # Keep the proxy bypass local to the drive. A user's .netrc can also
+  # replace the Authorization header that the fixture needs to check.
+  local -x NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 NETRC=/dev/null
   run cli-help uv run --no-sync snaffle --help
   expect "--help exits 0" "$ART/cli-help.exit" '^0$'
   expect "--help lists GET" "$ART/cli-help.stdout" 'GET \(get\) +Make a GET request'
 
-  local www="$ART/www" port
+  local www="$ART/www" port python
   mkdir -p "$www"; echo "hello-from-verify-$RUN_ID" > "$www/hello.txt"
-  port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-  (cd "$www" && exec python3 -m http.server "$port" --bind 127.0.0.1 > "$ART/server.log" 2>&1) &
-  echo $! > "$ART/server.pid"
-  for _ in $(seq 50); do curl -s "http://127.0.0.1:$port/" >/dev/null && break; sleep 0.1; done
+  python="$(uv run --no-sync python -c 'import sys; print(sys.executable)')" || { FAILED=1; return 1; }
+  : > "$ART/server.port"
+  (cd "$www" && exec "$python" "$ROOT/.agents/skills/verify-snaffle/scripts/server.py") > "$ART/server.port" 2> "$ART/server.log" &
+  SERVER_PID=$!
+  trap stop_server EXIT
+  for _ in $(seq 50); do [ -s "$ART/server.port" ] && break; sleep 0.1; done
+  if ! read -r port < "$ART/server.port"; then
+    echo "  FAIL fixture did not start (see $ART/server.log)"
+    FAILED=1
+    return 1
+  fi
 
   run cli-get uv run --no-sync snaffle GET "http://127.0.0.1:$port/hello.txt"
   expect "GET exits 0" "$ART/cli-get.exit" '^0$'
@@ -89,13 +103,37 @@ cli() {
   run cli-404 uv run --no-sync snaffle GET "http://127.0.0.1:$port/missing"
   expect "404 exits 1" "$ART/cli-404.exit" '^1$'
   expect "404 error printed (stdout)" "$ART/cli-404.stdout" '^Error: HTTP error occurred: 404'
-  expect "server saw the GET requests" "$ART/server.log" '"GET /hello.txt HTTP/1.1" 200'
+  expect "server saw the GET" "$ART/server.log" '"GET /hello\.txt HTTP/1\.1" 200'
+  expect "server saw the missing path" "$ART/server.log" '"GET /missing HTTP/1\.1" 404'
+
+  run cli-post uv run --no-sync snaffle POST "http://127.0.0.1:$port/items" \
+    -d '{"key":"value"}' -H 'Authorization: Bearer test-secret' -H 'X-Trace: verify' -v
+  expect "POST exits 0" "$ART/cli-post.exit" '^0$'
+  expect "POST prints Status Code: 201" "$ART/cli-post.stdout" '^Status Code: 201$'
+  expect "POST prints the response" "$ART/cli-post.stdout" '^    "created": true$'
+  expect "verbose output redacts Authorization" "$ART/cli-post.stdout" "^\[VERBOSE\] Sending POST .*'Authorization': '<redacted>'"
+  expect "verbose output keeps X-Trace" "$ART/cli-post.stdout" "^\[VERBOSE\] Sending POST .*'X-Trace': 'verify'"
+  grep -F 'test-secret' "$ART/cli-post.stdout" "$ART/cli-post.stderr" >/dev/null
+  case $? in
+    1) echo "  PASS synthetic credential absent from stdout and stderr" ;;
+    0) echo "  FAIL POST leaked the synthetic credential"; FAILED=1 ;;
+    *) echo "  FAIL could not inspect POST output"; FAILED=1 ;;
+  esac
+  expect "server accepted the JSON and both headers" "$ART/server.log" '"POST /items HTTP/1\.1" 201'
+  if [ "$(grep -c '"POST ' "$ART/server.log")" != 1 ]; then
+    echo "  FAIL expected exactly one POST"
+    FAILED=1
+  fi
   stop_server
 }
 
 stop_server() {
-  # Kill only the PID this run recorded; never by name.
-  if [ -f "$ART/server.pid" ]; then kill "$(cat "$ART/server.pid")" 2>/dev/null; rm -f "$ART/server.pid"; fi
+  # A PID left in an evidence directory may now belong to another process.
+  if [ -n "$SERVER_PID" ]; then
+    kill "$SERVER_PID" 2>/dev/null
+    wait "$SERVER_PID" 2>/dev/null
+    SERVER_PID=
+  fi
 }
 
 cleanup() {
