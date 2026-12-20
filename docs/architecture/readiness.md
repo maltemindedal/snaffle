@@ -8,7 +8,7 @@ This page records findings and proposed work. For current behaviour see the
 transport update, upload safeguards and CLI input fixes. The observations
 below describe the reviewed commit.
 
-## Release decision
+## Release decision at the time of review
 
 Continue development. Ship a transport security update first. Hold broader
 release work until a retried upload cannot silently change its contents.
@@ -141,7 +141,10 @@ The loopback checks confirmed them. The review also identified a limit of
 a redirect opt-out. It can stop the next outbound request while the session
 still reads the redirect response.
 
-## Verification and release work
+## Verification and distribution
+
+Snaffle is open source. Users install it from a checkout. The project builds
+packages locally and in CI for verification and has no plans to publish them.
 
 - **Each pull request.** The [CI matrix](../../.github/workflows/ci.yml)
   uses the local gate's skip and resource checks. It tests the installed
@@ -156,6 +159,20 @@ still reads the redirect response.
   [build record](../../CONTRIBUTING.md#keeping-release-evidence) with the
   verified artifacts. Identify a known good revision that includes required
   security fixes for recovery.
-- **Before wider distribution.** Review redistribution notices and authority
-  for the [license change](../../CHANGELOG.md). Confirm the distribution
-  model and applicable jurisdictions before making compliance claims.
+- **If bundling dependencies.** Review their licenses and include the
+  required notices. The current build declares dependencies for the
+  installer to fetch separately.
+
+### License history
+
+Snaffle's original code and documentation had one author, Malte Mindedal.
+The project switched to [MIT](../../LICENSE) in
+[commit `b99dfa3`](https://github.com/maltemindedal/snaffle/commit/b99dfa3f58a3a0bfbea1fa09f6081d8682f9b847).
+The version was 3.0.0 on both sides of that change. Check the license in
+the revision you use. Earlier
+copies offered under [Apache-2.0](https://github.com/maltemindedal/snaffle/blob/00b0f2080b031eee73a6b03c5c25ec89fd852cf3/LICENSE)
+remain available under those terms.
+
+The [code of conduct](../../CODE_OF_CONDUCT.md#attribution) has its own
+license. The [third-party notices](../../THIRD_PARTY_NOTICES.md) cover
+tools removed from the checkout.

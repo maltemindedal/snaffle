@@ -126,4 +126,9 @@ Setup, conventions, and the checks CI runs are in
 
 ## License
 
-[MIT](LICENSE).
+Snaffle's code and documentation use the [MIT License](LICENSE). Keep the
+copyright and permission notices with copies or substantial portions.
+
+The [code of conduct](CODE_OF_CONDUCT.md#attribution) uses CC BY-SA 4.0.
+See [third-party notices](THIRD_PARTY_NOTICES.md) for material in older
+checkouts.
