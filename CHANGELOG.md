@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now prints an error and exits with status 1 without a traceback. Malformed
   JSON and header arguments fail before the HTTP client loads.
 
+- Snaffle now closes the response if you interrupt a progress download or
+  verbose output fails before you receive the stream. It discards the partial
+  buffer. If cleanup also fails, you still see the original download error.
+
 ### Added
 
 - Use `--no-redirects` to see the redirect response without sending a

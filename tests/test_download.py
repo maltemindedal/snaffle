@@ -289,6 +289,32 @@ class TestBufferInto(unittest.TestCase):
 
         mock_tqdm.return_value.close.assert_called_once()
 
+    def test_a_failing_bar_close_keeps_the_read_error(self) -> None:
+        """An error on stderr must not replace the cause of the failed download."""
+        response = _unread_response(str(6 * MIB), [])
+        failure = requests.exceptions.ChunkedEncodingError("truncated")
+        response.iter_content.side_effect = failure
+        with patch("tqdm.tqdm") as bar:
+            bar.return_value.close.side_effect = OSError("stderr closed")
+            with self.assertRaises(requests.exceptions.ChunkedEncodingError) as caught:
+                buffer_into(response, chunk_size=8, min_size=1, desc="Download")
+        self.assertIs(caught.exception, failure)
+        bar.return_value.close.assert_called_once()
+
+    def test_a_partial_buffer_is_freed_on_failure(self) -> None:
+        """An exception traceback can keep the download frame alive."""
+        response = _unread_response(None, [b"partial"])
+        response._content = response._content_consumed = False
+        buffer = io.BytesIO()
+        with patch("snaffle._download.io") as download_io, patch("tqdm.tqdm") as bar:
+            download_io.BytesIO.return_value = buffer
+            bar.return_value.update.side_effect = OSError("stderr closed")
+            with self.assertRaisesRegex(OSError, "stderr closed"):
+                buffer_into(response, chunk_size=8, min_size=0, desc="Download")
+        self.assertTrue(buffer.closed)
+        self.assertIs(response._content, False)
+        self.assertIs(response._content_consumed, False)
+
 
 class _BrokenBody(io.BytesIO):
     """A raw stream that fails on the first read, as a truncated body does."""
@@ -330,6 +356,28 @@ class TestRelease(unittest.TestCase):
 
         release(response)
 
+        self.assertTrue(raw.closed)
+
+    def test_a_failed_close_does_not_replace_the_http_status(self) -> None:
+        """The status is still available when the read and cleanup both fail."""
+        with _BrokenBody() as raw:
+            response = _error_response(raw)
+            with patch.object(
+                response, "close", side_effect=OSError("close failed")
+            ) as close:
+                release(response)
+            close.assert_called_once()
+            self.assertEqual(response.status_code, 500)
+
+    def test_interrupted_error_read_closes_and_propagates_the_interrupt(self) -> None:
+        """Ctrl+C during a status error drain still releases the unread body."""
+        raw = io.BytesIO(b"error")
+        self.addCleanup(raw.close)
+        with (
+            patch.object(raw, "read", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            release(_error_response(raw))
         self.assertTrue(raw.closed)
 
 

@@ -64,7 +64,9 @@ retains its own policy.
 
 **Stop streaming `GET` by default.** Streaming is enabled only when a progress
 bar is being fed. A caller who passes `stream=True` explicitly takes
-responsibility for reading or closing the response.
+responsibility for reading or closing the response. Ownership passes to the
+caller on return or through the cause of a `ResponseError`. Until then the
+client must close an unread response if progress tracking or logging fails.
 
 **Raise `DOWNLOAD_CHUNK_SIZE` from 8 KiB to 64 KiB.**
 

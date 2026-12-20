@@ -15,7 +15,8 @@ undo the start-up win recorded in ADR 0002. `tests/test_init.py` guards that.
 from __future__ import annotations
 
 import io
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any, cast
 
 import requests
@@ -50,6 +51,29 @@ def should_buffer(method: str, show_progress: bool, kwargs: Mapping[str, Any]) -
     return method == "GET" and show_progress and not kwargs.get("stream", False)
 
 
+@contextmanager
+def close_on_failure(
+    resource: requests.Response | ProgressBar | None,
+) -> Generator[None, None, None]:
+    """Close a resource on failure without replacing the original exception.
+
+    Args:
+        resource (requests.Response | ProgressBar | None): The response or bar
+            still owned by the client.
+
+    Yields:
+        None: Control while the resource is in use.
+    """
+    try:
+        yield
+    except BaseException:
+        # Include Ctrl+C. A second error from close() must not hide the first.
+        if resource is not None:
+            with suppress(Exception):
+                resource.close()
+        raise
+
+
 def buffer_into(
     response: requests.Response, *, chunk_size: int, min_size: int, desc: str
 ) -> None:
@@ -80,35 +104,31 @@ def buffer_into(
         total = int(response.headers.get("content-length", 0))
     except ValueError:
         total = 0
-    progress_bar = _create_progress_bar(total, min_size, desc)
+    # A caller retaining the traceback must not also retain a partial body.
+    with io.BytesIO() as buffer:
+        progress_bar = _create_progress_bar(total, min_size, desc)
+        with close_on_failure(progress_bar):
+            write = buffer.write
+            update = progress_bar.update if progress_bar is not None else None
+            meter = _WireMeter(getattr(response, "raw", None))
+            for chunk in response.iter_content(chunk_size=chunk_size):
+                if not chunk:
+                    continue
 
-    buffer = io.BytesIO()
-    write = buffer.write
-    update = progress_bar.update if progress_bar is not None else None
-    meter = _WireMeter(getattr(response, "raw", None))
+                write(chunk)
+                if update is not None and (step := meter.advance(len(chunk))):
+                    update(step)
 
-    try:
-        for chunk in response.iter_content(chunk_size=chunk_size):
-            if not chunk:
-                continue
-
-            write(chunk)
-            if update is not None and (step := meter.advance(len(chunk))):
+            # A decoder can hold bytes back until the stream ends.
+            if update is not None and (step := meter.remainder()):
                 update(step)
-
-        # A decoder can hold bytes back until the stream ends.
-        if update is not None and (step := meter.remainder()):
-            update(step)
-    finally:
         if progress_bar is not None:
             progress_bar.close()
 
-    # `getvalue` hands back the buffer itself, trimmed in place, where joining a
-    # list of chunks would build a second body-sized copy.
-    response._content = buffer.getvalue()
-    # Mark the body as fully read so `.text`/`.json()` serve the buffer we just
-    # built instead of re-reading a drained socket.
-    response._content_consumed = True
+        # Publish only a complete body. getvalue() avoids a second body-sized
+        # copy on CPython and the returned bytes outlive the buffer.
+        response._content = buffer.getvalue()
+        response._content_consumed = True
 
 
 def release(response: requests.Response) -> None:
@@ -119,16 +139,15 @@ def release(response: requests.Response) -> None:
     still checked out. Reading the body frees the connection and keeps `.text`
     readable on the response that the error carries.
 
-    The status is what the caller needs to hear, so a body that cannot be read
-    only costs the connection: the response is closed and nothing is raised.
+    A failed read closes the response. An I/O error leaves the HTTP status
+    intact. An interrupt still reaches the caller.
 
     Args:
         response (requests.Response): The unread error response.
     """
-    try:
+    # Requests read errors inherit from OSError. An interrupt still propagates.
+    with suppress(OSError), close_on_failure(response):
         _ = response.content
-    except requests.exceptions.RequestException:
-        response.close()
 
 
 class _WireMeter:
