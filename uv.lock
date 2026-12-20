@@ -445,7 +445,6 @@ speedups = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "requests" },
     { name = "ruff" },
     { name = "ty" },
     { name = "typing-extensions" },
@@ -455,7 +454,7 @@ dev = [
 requires-dist = [
     { name = "backports-zstd", marker = "python_full_version < '3.14' and extra == 'speedups'", specifier = ">=1.0.0" },
     { name = "brotli", marker = "extra == 'speedups'", specifier = ">=1.2.0" },
-    { name = "requests", specifier = ">=2.33.1" },
+    { name = "requests", specifier = ">=2.34.2" },
     { name = "tqdm", specifier = ">=4.66.3" },
     { name = "urllib3", specifier = ">=2.8.1" },
 ]
@@ -463,7 +462,6 @@ provides-extras = ["speedups"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "requests", specifier = ">=2.34.2" },
     { name = "ruff", specifier = ">=0.16.8,<0.18" },
     { name = "ty", specifier = ">=0.0.75" },
     { name = "typing-extensions", specifier = ">=4.6" },

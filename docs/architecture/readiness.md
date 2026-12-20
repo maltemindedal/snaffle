@@ -122,8 +122,13 @@ The [baseline CI run](https://github.com/maltemindedal/snaffle/actions/runs/4953
 and local [verification gate](../../CONTRIBUTING.md#before-opening-a-pull-request)
 passed. On Python 3.11 the suite also passed against the installed wheel
 with urllib3 2.8.1. That experiment covered one interpreter. A focused run
-with Requests 2.33.1 skipped the leading-slash check. Decide whether to
-keep supporting that difference or raise the runtime floor.
+with Requests 2.33.1 skipped the leading-slash check.
+
+**Follow-up.** Running the check without the skip showed that the old
+minimum changed the request path. It also let a similar domain name bypass
+the proxy. The wheel now requires the same Requests minimum as development.
+[Check both behaviours](../../CONTRIBUTING.md#minimum-runtime-dependencies)
+when changing that minimum.
 
 A bounded comparison varied the method, attempt budget and failure category.
 Setting `other=0` on a temporary retry policy removed retries of the synthetic

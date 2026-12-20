@@ -91,6 +91,31 @@ Run `uv lock` after changing dependencies in `pyproject.toml`. Review and
 commit the lockfile with the change. To apply formatting, run
 `uv run --no-sync ruff format .`. This also covers Python blocks in Markdown.
 
+### Minimum runtime dependencies
+
+The lock can hide a runtime requirement that is too low. After the full gate,
+use its wheel to check request paths and proxy selection in a fresh environment.
+Read the direct dependencies from `pyproject.toml` so uv chooses their lowest
+compatible versions. Install the test helper separately.
+
+```bash
+(
+  set -e
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  export UV_PROJECT_ENVIRONMENT="$work/venv"
+  uv venv "$UV_PROJECT_ENVIRONMENT"
+  python="$UV_PROJECT_ENVIRONMENT/bin/python"
+  uv pip install --python "$python" --resolution lowest-direct \
+    -r pyproject.toml "${artifacts:?}"/dist/*.whl
+  uv pip install --python "$python" typing-extensions
+  uv pip check --python "$python"
+  uv run --no-sync python -X dev -W error -m unittest \
+    tests.test_http_client.TestRequestTarget \
+    tests.test_http_client.TestHTTPClient.test_no_proxy_matches_whole_domain_labels
+)
+```
+
 ## Testing notes
 
 Type checking is `ty` with every rule at error level (`[tool.ty.rules]

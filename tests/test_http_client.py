@@ -158,6 +158,30 @@ class _LocalServerTestCase(unittest.TestCase):
 class TestHTTPClient(unittest.TestCase):
     """Test cases for the HTTP client class."""
 
+    def test_no_proxy_matches_whole_domain_labels(self) -> None:
+        """A sibling with a similar name must still use the configured proxy."""
+        proxy = "http://127.0.0.1:8080"
+        adapter = _RecordingAdapter()
+        with (
+            patch.dict(
+                "os.environ", {"https_proxy": proxy, "no_proxy": "example.test"}
+            ),
+            # Keep system proxy exceptions out of the environment check.
+            patch("requests.utils.proxy_bypass", return_value=False),
+            HTTPClient() as client,
+        ):
+            client.session.mount("https://", adapter)
+            for host, expected in (
+                ("example.test", None),
+                ("api.example.test", None),
+                ("notexample.test", proxy),
+            ):
+                with self.subTest(host=host):
+                    client.get(f"https://{host}/")
+                    self.assertEqual(
+                        adapter.options[-1]["proxies"].get("https"), expected
+                    )
+
     def test_verb_methods_forward_their_own_method_url_and_kwargs(self) -> None:
         """Test each verb method sends its own method name, the URL and the kwargs.
 
@@ -1446,25 +1470,11 @@ class _RequestLineRecorder(socketserver.StreamRequestHandler):
         )
 
 
-_REQUESTS_MINOR = tuple(int(part) for part in requests.__version__.split(".")[:2])
-#: requests 2.34 stopped collapsing a leading `//` in the path to `/`.
-REQUESTS_KEEPS_LEADING_SLASHES = _REQUESTS_MINOR >= (2, 34)
-
-
 class TestRequestTarget(unittest.TestCase):
     """What the client writes on the request line."""
 
-    @unittest.skipUnless(
-        REQUESTS_KEEPS_LEADING_SLASHES, "requests before 2.34 collapses a leading //"
-    )
     def test_duplicate_leading_slashes_are_sent_as_written(self) -> None:
-        """Test `//a//b` reaches the server unchanged.
-
-        This is `requests` behavior, not snaffle's: 2.34 stopped collapsing a
-        leading `//` to `/`, which had broken some presigned URLs, and the
-        project's declared floor is older, so the test runs only where it holds.
-        The path is the caller's to choose, so it is sent as given.
-        """
+        """Collapsing a leading `//` changes the path of a presigned URL."""
         _RequestLineRecorder.lines.clear()
         server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _RequestLineRecorder)
         threading.Thread(target=server.serve_forever, daemon=True).start()
