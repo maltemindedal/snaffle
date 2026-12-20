@@ -49,12 +49,13 @@ way it is.
 | Document | What it covers | Who it is for |
 | --- | --- | --- |
 | [Architecture overview](architecture/overview.md) | System context and request-flow diagrams, module responsibilities, the design commitments, testing strategy, and explicit non-goals. | Contributors, and anyone deciding whether Snaffle fits. |
+| [Engineering readiness review](architecture/readiness.md) | Release risks, evidence and proposed acceptance checks from December 2026. | Maintainers and contributors planning changes. |
 
 ### Decision records
 
 | ADR | Decision |
 | --- | --- |
-| [0001. Selective retries and a pooled session](architecture/decisions/0001-selective-retries-and-connection-pooling.md) | Why retries moved into the adapter, why only seven statuses are retried, why a `POST` is retried on connection failure but never replayed, and why a client must now be closed. |
+| [0001. Selective retries and a pooled session](architecture/decisions/0001-selective-retries-and-connection-pooling.md) | Why the adapter retries some failures, where its method filter applies and why a client needs closing. |
 | [0002. Lazy imports on the CLI help path](architecture/decisions/0002-lazy-imports-on-the-cli-help-path.md) | Why `requests` is imported in three unusual places, and what guards the saving. |
 | [0003. src-layout and a lowercase package name](architecture/decisions/0003-src-layout-and-a-lowercase-package-name.md) | Why the package moved under `src/`, why it was renamed twice, and why both renames were major versions. |
 | [0004. Inject the session](architecture/decisions/0004-inject-the-session.md) | Why the constructor accepts a session, why the client closes only the one it built, why `retries` does not reach an injected one, and what that costs the public interface. |

@@ -121,18 +121,16 @@ agent prose to get it):
 
 - `ruff format --check .` covers Markdown too, this file and `.agents/skills/`
   included, so a badly formatted Python code block in any `.md` file fails CI.
-- Python is not pinned: uv picks the newest interpreter it finds, while CI
-  tests 3.10 to 3.14. On Python 3.15, argparse adds `maybe you meant 'get'?`
-  to an invalid-choice error, so two `console` blocks checked by
-  `tests/test_docs.py` fail. On such a host, run the gate with a version CI
-  tests, such as `UV_PYTHON=3.11`.
+- Python is not pinned. uv can pick a newer interpreter than CI tests.
+  Set `UV_PYTHON=3.11` for the sync and gate on such a host. In console
+  examples, allow for argparse suggestions after an invalid choice.
 - Commit `uv.lock` with any version or dependency change in `pyproject.toml`,
   made by `uv lock`. A plain `uv run` rewrites the lock silently, and CI's
   `uv sync --locked` fails on every leg when it is stale.
-- `-W error` does not fail the run on an unclosed socket, whatever
-  `CONTRIBUTING.md` says: the leak prints an `Exception ignored` line naming
-  `ResourceWarning`, and the run still reports `OK`. Open clients in tests with
-  `with HTTPClient(...)`, and read the output for that line.
+- An unclosed socket can print an `Exception ignored` line naming
+  `ResourceWarning` while `unittest` still reports `OK` under `-W error`.
+  Open clients in tests with `with HTTPClient(...)`. The local gate checks
+  the output for that warning.
 - The `github-advanced-security` check fails for platform reasons (model
   support, quota) that no repository change fixes. Say so in the PR.
 

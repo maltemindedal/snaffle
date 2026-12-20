@@ -36,22 +36,21 @@ reason to reuse the client. Create one, then loop inside it:
 ```python
 with HTTPClient() as client:
     for page in range(10):
-        # Every iteration after the first reuses the open connection.
         response = client.get(f"https://httpbin.org/get?page={page}")
         print(response.status_code)
 ```
 
-The pool holds up to `HTTPClient.POOL_SIZE` connections, so a client
-talking to several hosts keeps a connection to each.
+The adapter uses `HTTPClient.POOL_SIZE` to decide how many pools to cache
+and how many connections to keep per pool. Enforce any concurrency limit
+in the caller. A server may close a connection between requests.
 
-`HTTPClient` is not documented as thread-safe. The underlying
-`requests.Session` is generally safe for concurrent use across threads, but
-Snaffle has no tests covering it. Give each thread its own client if you need
-concurrency.
+Give each thread its own client. Snaffle has no thread-safety guarantee.
+Keep clients separate for different identities too. A session can carry
+cookies from one request to the next.
 
 ## Handle errors
 
-Every exception the client raises derives from `HTTPClientError`:
+Catch `HTTPClientError` for failures translated by `make_request`.
 
 ```python
 from snaffle import HTTPClient, HTTPClientError, HTTPConnectionError, ResponseError
@@ -73,9 +72,7 @@ with HTTPClient() as client:
         print(f"Request failed: {error}")
 ```
 
-Catch `HTTPClientError` alone if the distinction does not matter. The original
-original exception is always on `__cause__` (from `requests`, or from urllib3 for
-a host it cannot parse):
+The translated error keeps the original exception on `__cause__`.
 
 ```python
 except ResponseError as error:
@@ -83,8 +80,9 @@ except ResponseError as error:
     status = original.response.status_code
 ```
 
-An unsupported method raises plain `ValueError`, not `HTTPClientError`, and
-does so before any socket is opened:
+When you read a streamed response yourself, handle errors from `requests`
+in your read loop. An unsupported method raises `ValueError` before any
+socket is opened.
 
 ```python
 client.make_request("TRACE", url)  # ValueError: Unsupported HTTP method...
@@ -112,6 +110,13 @@ with HTTPClient() as client:
         headers={"Content-Type": "application/octet-stream"},
     )
 
+    # Literal JSON null. Passing json=None would omit the body.
+    client.post(
+        "https://httpbin.org/post",
+        data=b"null",
+        headers={"Content-Type": "application/json"},
+    )
+
     # File upload
     with open("report.pdf", "rb") as handle:
         client.post("https://httpbin.org/post", files={"file": handle})
@@ -125,23 +130,44 @@ with HTTPClient() as client:
 Both are per-client, set at construction:
 
 ```python
-# Fail fast: 5-second timeout, one attempt, no retry.
+# Disable adapter retries and redirects.
 with HTTPClient(timeout=5, retries=1) as client:
-    client.get(url)
+    client.get(url, allow_redirects=False)
 
 # Patient: 60 seconds, five attempts with exponential backoff.
 with HTTPClient(timeout=60, retries=5) as client:
     client.get(url)
 ```
 
-`retries` counts *total attempts*, not retries after the first. `retries=1`
-means one attempt and no retry. Both arguments must be greater than zero.
+Both arguments must be positive. The timeout applies to connecting and to
+waits between reads. Set a separate deadline in your application if the
+entire operation must finish by a particular time.
 
-Retries back off exponentially and honour a capped `Retry-After`. Which
-failures are retried depends on the method. A `POST` is never replayed once
-the request is on the wire. The values and the table are in the
-[API reference](../reference/python-api.md#retry-behaviour); the reasoning is in
-[ADR 0001](../architecture/decisions/0001-selective-retries-and-connection-pooling.md).
+The default adapter counts the initial attempt in `retries`. Each redirect
+starts a new adapter call. See the [retry table](../reference/python-api.md#retry-behaviour)
+for the effect of the method and the failure.
+
+## One-shot uploads
+
+Prefer bytes for a small upload. An iterator that yields its data only once
+can be empty on a later attempt. A server can accept that empty upload and
+return success. If you have to use a one-shot body, disable both adapter
+retries and redirects on the default client.
+
+```python
+from snaffle import HTTPClient
+
+chunks = iter([b"first", b"second"])
+with HTTPClient(retries=1) as client:
+    response = client.put(url, data=chunks, allow_redirects=False)
+    if response.is_redirect:
+        raise RuntimeError("Check the upload destination before continuing")
+```
+
+Check the final URL with the service before sending a body. If you lose
+the reply, check the operation's status before repeating it. Use the
+service's idempotency key if it offers one. A session you supply has its
+own [retry policy](../reference/python-api.md#passing-a-session).
 
 ## Change the defaults for a whole application
 

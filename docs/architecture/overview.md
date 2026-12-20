@@ -70,7 +70,7 @@ sequenceDiagram
     C->>C: json.loads(data), parse -H headers
     C->>H: with HTTPClient(timeout, verbose, show_progress)
     H->>S: build session, mount retrying adapter
-    C->>H: client.post(url, json=..., headers=...)
+    C->>H: client.make_request("POST", url, json=...)
     H->>H: validate method against ALLOWED_METHODS
     H->>S: request(...)
     S-->>H: Response (after any retries)
@@ -82,22 +82,23 @@ sequenceDiagram
 
 Two properties of this flow are worth naming.
 
-**Retries are invisible to the client code.** They happen inside the adapter, in
-urllib3, below `Session.request`. `make_request` sees either a final response or
-a `RetryError`. This is why a test that mocks `Session.request` cannot observe
-retry behaviour at all.
+**Retries happen inside the adapter.** urllib3 runs the retry loop below
+`Session.request`. `make_request` sees the final response or exception.
+A test that mocks `Session.request` cannot observe individual attempts.
 
-**The error boundary is `make_request`.** Every `requests` exception is
-translated there into this package's hierarchy, so callers, including the CLI,
-never handle a `requests` type. The original remains on `__cause__`.
+**The error boundary is `make_request`.** It translates request failures into
+the [public exceptions](../reference/python-api.md#exceptions) and preserves
+the cause. A caller reading a stream after the method returns handles its
+own read errors.
 
 ## Design commitments
 
 ### One client, one connection pool
 
 A client holds a `requests.Session` with an `HTTPAdapter` mounted on both
-schemes, pooling up to `POOL_SIZE` connections. A second request to a host
-skips the TCP and TLS handshake.
+schemes. `POOL_SIZE` controls how many pools the adapter caches and the
+number of connections it keeps per pool. Reusing an open connection saves
+a TCP and TLS handshake.
 
 The cost is that a client owns an OS resource and must be closed. This is a
 deliberate trade. It makes a batch of requests to one host faster, but requires
@@ -114,13 +115,15 @@ only a session it built**, because one it was given may be shared. See
 
 ### Retries are selective, and asymmetric by method
 
-Only connection failures and the transient statuses in `RETRY_STATUSES` are
-retried. Connection failures are retried for every method; read failures and
-retryable statuses are retried only for idempotent methods. A `404` costs one
-round trip. A `POST` is never replayed once it is on the wire.
+A connection that never opened can be retried for any method. urllib3
+applies a method filter to read errors while waiting for headers and to
+retryable statuses. Other transport failures can fall outside this filter.
+A read failure during body consumption comes after the adapter retry loop.
 
-That asymmetry is urllib3's, and Snaffle keeps it rather than flattening it.
-See [ADR 0001](decisions/0001-selective-retries-and-connection-pooling.md).
+Redirects happen in the session, above the adapter. A redirect can send a
+write to a second URL. A one-shot upload may already be exhausted by then.
+See [ADR 0001](decisions/0001-selective-retries-and-connection-pooling.md)
+and the [retry reference](../reference/python-api.md#retry-behaviour).
 
 ### The help path does not import the network stack
 
@@ -132,11 +135,10 @@ that `requests` is absent from `sys.modules`. See
 
 ### `GET` streams only when something consumes the stream
 
-Streaming a body that nothing reads holds a connection open for the lifetime of
-the response. `GET` therefore streams on the client's own initiative only when a
-progress bar is being fed. A caller who passes `stream=True` explicitly still
-gets an unconsumed response: their request wins over the bar, because a bar is
-fed by reading the body and reading it is what they asked to do themselves.
+An unread response holds a connection open. Snaffle asks for a stream
+when it has a progress bar to feed. An explicit `stream=True` hands
+consumption to the caller and suppresses Snaffle's bar. The session can
+still read redirect bodies.
 
 That decision lives in `_download.should_buffer`, not in `make_request`, and so
 does the handling of the body that follows from it. `make_request` does two

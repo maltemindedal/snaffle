@@ -34,24 +34,27 @@ To save a file, use the Python API or a purpose-built tool
 
 ## Stream from Python
 
-Pass `stream=True` yourself and the client returns the response without reading
-the body, so you can iterate it:
+Pass `stream=True` to read the final body in chunks. Use a context manager
+for the response so an interrupted copy closes the stream.
 
 ```python
 from snaffle import HTTPClient
 
-with HTTPClient() as client:
-    response = client.get("https://example.com/large-file.zip", stream=True)
-    with open("large-file.zip", "wb") as handle:
-        for chunk in response.iter_content(chunk_size=65536):
-            handle.write(chunk)
+with (
+    HTTPClient() as client,
+    client.get("https://example.com/large-file.zip", stream=True) as response,
+    open("large-file.zip", "wb") as handle,
+):
+    for chunk in response.iter_content(chunk_size=HTTPClient.DOWNLOAD_CHUNK_SIZE):
+        handle.write(chunk)
 ```
 
-Memory stays bounded at one chunk. `HTTPClient.DOWNLOAD_CHUNK_SIZE` is the size
-the client itself uses; you can pick anything for your own loop.
+The loop writes each chunk before asking for the next. The transport and
+decoder can hold more data. Choose a chunk size that suits your application.
 
-The connection is not returned to the pool until the body is fully read or the
-response is closed. Consume it promptly, or close it.
+The connection stays checked out until you read the body or close the
+response. On an HTTP error, close the stream on the
+[original exception](../reference/python-api.md#make_request).
 
 ## Combine your own progress bar with streaming
 
@@ -63,15 +66,14 @@ stream *and* display progress, drive `tqdm` yourself:
 from snaffle import HTTPClient
 from tqdm import tqdm
 
-with HTTPClient() as client:
-    response = client.get(url, stream=True)
+with HTTPClient() as client, client.get(url, stream=True) as response:
     total = int(response.headers.get("content-length", 0))
 
     with (
         open("large-file.zip", "wb") as handle,
         tqdm(total=total, unit="B", unit_scale=True) as bar,
     ):
-        for chunk in response.iter_content(chunk_size=65536):
+        for chunk in response.iter_content(chunk_size=HTTPClient.DOWNLOAD_CHUNK_SIZE):
             handle.write(chunk)
             bar.update(response.raw.tell() - bar.n)
 ```
@@ -85,33 +87,27 @@ wire, which is what the total measures.
 
 Snaffle does not limit the size of a response. Both reads, the plain one and the
 one that feeds the progress bar, hold the whole decoded body in memory, and
-`Content-Length` is no bound on it: a compressed response decodes to many times
-what was sent. A 299 KiB gzip response that decodes to 300 MiB took 314 MiB of
-memory and about 3.5 seconds to read. Brotli and Zstandard, which the
-[`speedups` extra](#make-large-text-responses-smaller) enables, compress just as
-well. Talk to a server you do not trust with a cap of your own. Stream the body
-and stop reading when it grows past what you will accept; `iter_content` yields
-decoded bytes, so the cap applies to the size after decompression:
+`Content-Length` measures the transfer before decompression. A small compressed
+response can expand to many times that size. To limit what you keep from the
+final body, check each decoded chunk before adding it to the buffer.
 
 ```python
 from snaffle import HTTPClient
 
 LIMIT = 10 * 1024 * 1024
 
-with HTTPClient() as client:
-    response = client.get(url, stream=True)
+with HTTPClient() as client, client.get(url, stream=True) as response:
     body = bytearray()
-    try:
-        for chunk in response.iter_content(chunk_size=65536):
-            body += chunk
-            if len(body) > LIMIT:
-                raise ValueError(f"response is larger than {LIMIT} bytes")
-    finally:
-        response.close()
+    for chunk in response.iter_content(chunk_size=HTTPClient.DOWNLOAD_CHUNK_SIZE):
+        if len(chunk) > LIMIT - len(body):
+            raise ValueError(f"response is larger than {LIMIT} bytes")
+        body += chunk
 ```
 
-The same response stops after 10 MiB in a few hundredths of a second with no extra
-memory. The command line has no such option.
+This limits the bytes stored in `body`. It cannot cap process memory.
+[`requests` can read redirect bodies](https://requests.readthedocs.io/en/latest/_modules/requests/sessions/)
+before the loop runs, even with `allow_redirects=False` when it prepares
+`Response.next`. The CLI has no response size limit.
 
 ## What `show_progress=True` does
 
@@ -127,17 +123,12 @@ changes `GET` in three ways:
 The result is a fully-read response, identical in behaviour to a non-streamed
 one. The memory cost is the whole body.
 
-Passing `stream=True` yourself opts out of all three. The body is left unread
-for you to iterate and no bar is drawn. A bar advances as the body is read, and
-reading it is what you asked to do yourself. See
-[Combine your own progress bar with streaming](#combine-your-own-progress-bar-with-streaming)
-for having both.
+Passing `stream=True` yourself opts out of Snaffle's drain and bar.
+See [Combine your own progress bar with streaming](#combine-your-own-progress-bar-with-streaming)
+to drive a bar as you read.
 
-Without `show_progress`, `GET` does not stream at all: `requests` reads the body
-in one pass and returns the connection to the pool immediately, and no response
-is left streaming with nothing reading it. That read is not the faster one for
-large bodies, because `requests` reads in smaller chunks than
-`DOWNLOAD_CHUNK_SIZE`. See
+Without either streaming option, `requests` consumes the body and returns
+the connection to the pool. See
 [ADR 0001](../architecture/decisions/0001-selective-retries-and-connection-pooling.md).
 
 ## Make large text responses smaller

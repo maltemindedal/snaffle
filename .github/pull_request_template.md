@@ -6,11 +6,8 @@ Closes #
 
 ## Checklist
 
-Details are in [CONTRIBUTING.md](https://github.com/maltemindedal/snaffle/blob/main/CONTRIBUTING.md).
-
-- [ ] `uv run ruff check .`
-- [ ] `uv run ruff format --check .`
-- [ ] `uv run ty check`
-- [ ] `uv run python -X dev -W error -m unittest discover tests`
+- [ ] Ran the [full gate](https://github.com/maltemindedal/snaffle/blob/main/CONTRIBUTING.md#before-opening-a-pull-request)
+      and included the command, result, test summary and any skips.
+- [ ] Explained any compatibility or security decisions.
 - [ ] User-visible changes are in `CHANGELOG.md` under `Unreleased`.
 - [ ] A dependency change in `pyproject.toml` comes with a matching `uv lock`.

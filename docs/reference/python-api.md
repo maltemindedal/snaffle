@@ -32,7 +32,7 @@ HTTPClient(
 ```
 
 A client owns a pooled `requests.Session` for its lifetime. Repeated requests
-to the same host reuse the established TCP/TLS connection. Because the client
+to the same host can reuse an open TCP/TLS connection. Because the client
 holds an operating-system resource, close it. Use it as a context manager or
 call `close()`.
 
@@ -42,13 +42,14 @@ The defaults are in the signature above.
 
 | Argument | Type | Effect |
 | --- | --- | --- |
-| `timeout` | `int` | Seconds before a request times out. Must be `> 0`; `ValueError` otherwise. |
-| `retries` | `int` | Total attempts for a failed request, not retries after the first. Must be `> 0`; `ValueError` otherwise. Translated to `urllib3.util.retry.Retry(total=retries - 1)`. |
+| `timeout` | `int` | Seconds to wait for a connection or between reads. Must be positive. The total request can take longer. |
+| `retries` | `int` | Attempt budget for each call to the default adapter, including the first attempt. Must be positive. Redirects start new calls. |
 | `verbose` | `bool` | Print the outgoing request, the response status and headers, and the underlying `requests` exception behind any failure, each prefixed `[VERBOSE]`. The values of `Authorization`, `Proxy-Authorization` and `Cookie` headers and of the `auth`, `cookies` and `proxies` arguments are shown as `<redacted>`; everything else, including `data`, `params` and the URL, is shown as given. |
 | `show_progress` | `bool` | Stream `GET` responses and draw a `tqdm` bar once `Content-Length` reaches `MIN_SIZE_FOR_PROGRESS`. A caller who passes `stream=True` opts out; see [`make_request`](#make_request). |
 | `session` | `requests.Session \| None` | The session to send through. `None` builds the pooled, retrying session described above. A session passed here is used exactly as it arrives; see below. |
 
-Validation runs in `__init__`, before any network access.
+Validation runs in `__init__`, before any network access. A non-positive
+`timeout` or `retries` raises `ValueError`.
 
 #### Passing a session
 
@@ -150,11 +151,11 @@ When progress tracking is active it drains the body into `response._content` and
 marks it consumed, so `.text` and `.json()` serve the buffer rather than
 re-reading a drained socket.
 
-Passing `stream=True` yourself opts out of that draining, whatever
-`show_progress` says: you get an unconsumed response to iterate, and no bar is
-drawn. The two cannot both hold. A bar advances by reading the body, and reading
-the body is what you asked to do yourself. To have both, drive `tqdm` from your
-own loop; see
+Passing `stream=True` opts out of Snaffle's buffering and bar. Consume the
+response or close it. On a status error, the caller still owns the stream
+on the original exception's `response`, available through `__cause__`.
+Redirect processing can read bodies before the caller gets control.
+To show progress while streaming, drive `tqdm` from your own loop. See
 [Download large files](../guides/downloading-large-files.md#combine-your-own-progress-bar-with-streaming).
 
 Raises:
@@ -240,7 +241,7 @@ Defined in `snaffle.exceptions` and re-exported from `snaffle`.
 
 ```
 Exception
-└── HTTPClientError          base for everything this package raises
+└── HTTPClientError          base for translated request failures
     ├── HTTPConnectionError  the connection failed, timed out, or was refused
     └── ResponseError        the server answered with a 4xx or 5xx status
 ```
@@ -292,5 +293,41 @@ instead, which leaves the adapter underneath it. See
 [Passing a session](#passing-a-session) and
 [contributing](../../CONTRIBUTING.md#testing-notes).
 
-The policy in this table is the one `HTTPClient` builds. A session you pass
-carries whatever policy its own adapters were mounted with.
+The table covers the default adapter. Each status row uses the example
+status shown, without a `Retry-After` header. A session you pass carries
+its own adapters and retry policy.
+
+### Retry-After and other errors
+
+The last row describes an ordinary error like 404. urllib3 also honours
+`Retry-After` on 413 for eligible methods, even though 413 is outside
+`HTTPClient.RETRY_STATUSES`. You can check the policy without a network call.
+
+```pycon
+>>> from snaffle import HTTPClient
+>>> with HTTPClient() as client:
+...     policy = client.session.get_adapter("https://example.com").max_retries
+...     policy.is_retry("GET", 413)
+...     policy.is_retry("GET", 413, has_retry_after=True)
+...     policy.is_retry("POST", 413, has_retry_after=True)
+False
+True
+False
+```
+
+The method filter for read errors and statuses does not cover every
+transport error. urllib3 can retry errors it classifies as
+[`other`](https://urllib3.readthedocs.io/en/stable/reference/urllib3.util.html#urllib3.util.Retry)
+after transmission. A failed call does not tell you whether the server
+applied a write.
+
+### Redirects and uploads
+
+`requests.Session.request` follows redirects separately from the adapter.
+A 307 or 308 can send a `POST` or `PATCH` body to another destination even
+with `retries=1`. Set `allow_redirects=False` to prevent that follow-up
+request. Check the returned status before treating the operation as complete.
+
+For uploads, the same method and URL do not guarantee the same body.
+See [one-shot uploads](../guides/using-as-a-library.md#one-shot-uploads)
+before passing an iterator as `data`.

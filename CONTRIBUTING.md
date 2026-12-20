@@ -47,27 +47,45 @@ Conventions:
 
 ## Getting set up
 
+Use a Python version in the [CI matrix](.github/workflows/ci.yml). If
+needed, set `UV_PYTHON` before syncing. Work on concurrent changes in
+separate worktrees with their own environments.
+
 ```bash
-uv sync --group dev --extra speedups
+uv sync --locked --group dev --extra speedups
+```
+
+Repeat the sync after changing the interpreter or dependency files. Between
+edits, run the affected tests in the same environment. For example, to check
+the retry policy and what a server receives, run
+
+```bash
+uv run --no-sync python -X dev -W error -m unittest \
+  tests.test_http_client.TestRetryPolicy \
+  tests.test_http_client.TestRetryAgainstRealServer
 ```
 
 ## Before opening a pull request
 
-All four must pass; CI runs them on Python 3.10 through 3.14.
+From the repository root, run the [full gate](.agents/skills/verify-snaffle/SKILL.md)
+with a fresh directory for evidence.
 
 ```bash
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
-uv run python -X dev -W error -m unittest discover tests
+artifacts=$(mktemp -d) &&
+  VERIFY_ARTIFACTS="$artifacts" .agents/skills/verify-snaffle/scripts/verify.sh all
 ```
 
-The test command turns every warning, including a `ResourceWarning` for a socket
-that was not closed, into a failure. CI syncs with `uv sync --locked`, so a
-change to the dependencies in `pyproject.toml` needs a matching `uv lock`.
+Include the command, result, test summary and any skips in the pull request.
+The gate checks the locked environment, lint, formatting, types, tests,
+changelog and distribution. It also drives the CLI against a loopback server.
 
-To apply formatting: `uv run ruff format .` It also formats the Python code
-blocks in Markdown files, so a badly formatted example in `docs/` fails the check.
+Plain `unittest` can report success when Python prints a `ResourceWarning`
+during cleanup. The local gate checks for that output and fails if the
+speedups test skips. CI runs plain discovery on each Python version.
+
+Run `uv lock` after changing dependencies in `pyproject.toml`. Review and
+commit the lockfile with the change. To apply formatting, run
+`uv run --no-sync ruff format .`. This also covers Python blocks in Markdown.
 
 ## Testing notes
 
