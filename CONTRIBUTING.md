@@ -78,8 +78,9 @@ artifacts=$(mktemp -d) &&
 Include the command, result, test summary and any skips in the pull request.
 The gate checks the locked environment, lint, formatting, types, tests,
 changelog and distribution. It drives the CLI against a loopback server.
-It installs the wheel in a fresh environment and checks the public API and
-both entry points outside the checkout.
+It installs the wheel in a fresh environment and checks both entry points.
+The public API tests and executable examples run from the source archive
+outside the checkout. This catches missing test helpers and documentation.
 
 Plain `unittest` can report success when Python prints a `ResourceWarning`
 during cleanup. Both the local gate and CI fail on that warning or a
@@ -90,6 +91,19 @@ changelog with full Git history.
 Run `uv lock` after changing dependencies in `pyproject.toml`. Review and
 commit the lockfile with the change. To apply formatting, run
 `uv run --no-sync ruff format .`. This also covers Python blocks in Markdown.
+
+### Testing a source archive
+
+From the root of an unpacked source archive, run the packaged tests with
+the included lockfile.
+
+```bash
+uv sync --locked --group dev --extra speedups
+uv run --no-sync python -X dev -W error -m tests._verify discover tests
+```
+
+The prose guard needs the Git index. The verification script tests need
+the scripts in the checkout. Both still run in the full gate.
 
 ### Minimum runtime dependencies
 

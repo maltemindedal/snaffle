@@ -2,8 +2,8 @@
 # Install only the locked runtime dependencies and the wheel under test.
 set -euo pipefail
 
-if [ "$#" != 1 ] || [ ! -f "$1" ]; then
-  echo "Expected one built wheel" >&2
+if [ "$#" != 2 ] || [ ! -f "$1" ] || [ ! -f "$2" ]; then
+  echo "Expected one built wheel and one source archive" >&2
   exit 1
 fi
 
@@ -16,11 +16,17 @@ bin="$UV_PROJECT_ENVIRONMENT/bin"
 uv pip install --python "$bin/python" --no-deps "$1"
 uv pip check --python "$bin/python"
 
-# Reuse the public API tests without putting the checkout on sys.path.
-mkdir "$work/tests"
-cp tests/{_isolation,test_init,test_guard_public_modules}.py "$work/tests/"
+# Use the tests shipped in the source archive. Only write known paths and
+# check their contents against the checkout before running them.
+archive="${2##*/}"
+mkdir -p "$work/tests" "$work/docs/reference"
+for file in tests/{_isolation,_verify,test_init,test_guard_public_modules,test_docs}.py \
+            docs/getting-started.md docs/reference/{cli,python-api}.md uv.lock; do
+  tar -xOf "$2" "${archive%.tar.gz}/$file" > "$work/$file"
+  cmp "$file" "$work/$file"
+done
 unset PYTHONPATH PYTHONHOME
 cd "$work"
-"$bin/python" -X dev -W error -m unittest tests.test_init tests.test_guard_public_modules
+"$bin/python" -X dev -W error -m tests._verify discover tests
 "$bin/python" -I -m snaffle --help
 "$bin/snaffle" --help
