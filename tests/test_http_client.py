@@ -921,21 +921,35 @@ GZIPPED_BODY = gzip.compress(COMPRESSIBLE_BODY, compresslevel=1)
 
 
 class _GzipBodyHandler(_QuietHandler):
-    """Serves `COMPRESSIBLE_BODY` gzip-encoded, with the compressed `Content-Length`."""
+    """Serves gzip files with the compressed `Content-Length`."""
 
     def do_GET(self) -> None:
         """Answers with the gzip body."""
+        body = GZIPPED_BODY
+        if self.path == "/joined":
+            body = gzip.compress(b"a" * 128) + gzip.compress(b"b" * 128)
         self.send_response(200)
         self.send_header("Content-Encoding", "gzip")
-        self.send_header("Content-Length", str(len(GZIPPED_BODY)))
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(GZIPPED_BODY)
+        self.wfile.write(body)
 
 
 class TestProgressOnACompressedBody(_LocalServerTestCase):
     """The bar counts what crossed the wire, which is what `Content-Length` counts."""
 
     handler = _GzipBodyHandler
+
+    def test_joined_gzip_members_are_read_once_each(self) -> None:
+        """A streamed download must advance from one gzip member to the next."""
+        with (
+            HTTPClient() as client,
+            client.get(f"{self.base_url}/joined", stream=True) as response,
+        ):
+            chunks = response.iter_content(chunk_size=128)
+            self.assertEqual(next(chunks), b"a" * 128)
+            self.assertEqual(next(chunks), b"b" * 128)
+            self.assertIsNone(next(chunks, None))
 
     def test_the_bar_is_advanced_by_exactly_its_total(self) -> None:
         """Test a compressed download does not run the bar past its total.

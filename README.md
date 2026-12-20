@@ -34,11 +34,10 @@ doesn't load the HTTP client. Check the
 [transport security notice](SECURITY.md#transport-security) before sending
 requests to untrusted servers.
 
-For a first request from the clone, use the temporary environment described
-in the notice.
+Then make a request.
 
 ```bash
-uv run --no-project --with . --with 'urllib3>=2.8.1' snaffle GET https://httpbin.org/get
+uv run snaffle GET https://httpbin.org/get
 ```
 
 ```

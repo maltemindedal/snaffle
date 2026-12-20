@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Snaffle now requires urllib3 2.8.1 or later. Earlier versions could repeat
+  data from a gzip response or exhaust memory while reading a chunked body.
+  The [upstream release](https://github.com/urllib3/urllib3/releases/tag/2.8.1)
+  also fixes issues with proxy headers and the optional brotlicffi decoder.
+  Run `uv sync --locked` in an updated clone to install the fix.
+
 ## [3.1.0] - 2026-09-29
 
 ### Security
