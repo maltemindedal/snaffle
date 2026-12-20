@@ -77,11 +77,15 @@ artifacts=$(mktemp -d) &&
 
 Include the command, result, test summary and any skips in the pull request.
 The gate checks the locked environment, lint, formatting, types, tests,
-changelog and distribution. It also drives the CLI against a loopback server.
+changelog and distribution. It drives the CLI against a loopback server.
+It installs the wheel in a fresh environment and checks the public API and
+both entry points outside the checkout.
 
 Plain `unittest` can report success when Python prints a `ResourceWarning`
-during cleanup. The local gate checks for that output and fails if the
-speedups test skips. CI runs plain discovery on each Python version.
+during cleanup. Both the local gate and CI fail on that warning or a
+skipped speedups test. Other skips are reported with their reasons.
+CI uses `verify.sh ci` on each Python version. A separate job checks the
+changelog with full Git history.
 
 Run `uv lock` after changing dependencies in `pyproject.toml`. Review and
 commit the lockfile with the change. To apply formatting, run

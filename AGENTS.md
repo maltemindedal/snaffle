@@ -38,7 +38,8 @@ uv run --no-sync python -B -X dev -W error -m unittest tests.test_http_client.Te
 Before a PR, run the full gate once. `verify.sh all` includes the locked sync,
 Ruff lint and format checks, ty, the full `unittest` suite with `-X dev -W error`,
 the changelog check against the merge-base with `origin/main`, `uv build` and
-the wheel check for `snaffle/py.typed`. It also runs GET and verbose POST
+the wheel check for `snaffle/py.typed`. It tests the installed wheel outside
+the checkout with runtime dependencies. It also runs GET and verbose POST
 against a local server and keeps evidence (see
 `.agents/skills/verify-snaffle/SKILL.md`).
 
@@ -70,14 +71,14 @@ Tests:
 | Test retries below `requests.Session.request`: pass a session (`TestRetryWithoutASocket`), use a real server (`TestRetryAgainstRealServer`) or check the `Retry` object (`TestRetryPolicy`). | `tests/test_guard_no_session_patch.py` |
 | Every test module imports `setUpModule` from `tests/_isolation.py`, so proxy and `TQDM_*` settings on the machine cannot reach a test. | `tests/test_guard_isolation.py` |
 | Tests talk only to loopback. | Review only |
-| Open clients in tests with `with HTTPClient(...)`. | `verify.sh test` fails on a `ResourceWarning` line. CI does not: see Gotchas. |
+| Open clients in tests with `with HTTPClient(...)`. | The local gate and CI fail on a `ResourceWarning` line. |
 
 Code:
 
 | Rule | Enforced by |
 | --- | --- |
 | `import snaffle` and the CLI help path do not load `requests`. | `test_import_does_not_pull_in_requests` in `tests/test_init.py`, `test_help_path_does_not_import_requests` in `tests/test_cli.py` |
-| Nor do they load `tqdm`. Annotate with a `TYPE_CHECKING` import and import at call time with a comment citing ADR 0002, as `cli.py` and `_download.py` do. | Review only |
+| Nor do they load `tqdm`. Annotate with a `TYPE_CHECKING` import and import at call time with a comment citing ADR 0002, as `cli.py` and `_download.py` do. | The same import tests check `tqdm`. |
 | Translate `requests` and urllib3 exceptions in `HTTPClient.make_request` only, with `raise ... from e`. | Review only |
 | Send server-chosen text bound for stdout through `_terminal.for_stdout`, and request arguments printed by `--verbose` through `_redacted()`. | Review only |
 | Every public module, class and function, dunders included, has a Google-style docstring (`Args:`, `Returns:`, types in parentheses); attributes get `#:` comments. | Review only (ruff's `D` rules are off) |
@@ -129,7 +130,7 @@ agent prose to get it):
   `uv sync --locked` fails on every leg when it is stale.
 - An unclosed socket can print an `Exception ignored` line naming
   `ResourceWarning` while `unittest` still reports `OK` under `-W error`.
-  Open clients in tests with `with HTTPClient(...)`. The local gate checks
+  Open clients in tests with `with HTTPClient(...)`. The local gate and CI check
   the output for that warning.
 - The `github-advanced-security` check fails for platform reasons (model
   support, quota) that no repository change fixes. Say so in the PR.

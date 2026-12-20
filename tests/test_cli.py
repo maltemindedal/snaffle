@@ -397,13 +397,13 @@ class TestCLI(unittest.TestCase):
         # exit status matters here.
         probe = (
             "import sys; from snaffle.cli import main; main(['HELP']);"
-            " sys.exit(1 if 'requests' in sys.modules else 0)"
+            " sys.exit('requests' in sys.modules or 'tqdm' in sys.modules)"
         )
         result = subprocess.run(
             [sys.executable, "-c", probe], capture_output=True, text=True
         )
         self.assertEqual(
-            result.returncode, 0, f"requests was imported on the help path: {result}"
+            result.returncode, 0, f"unexpected import on the help path: {result}"
         )
 
 

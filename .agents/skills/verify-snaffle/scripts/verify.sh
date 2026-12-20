@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drive Snaffle the way a contributor and a CLI user do, and keep the evidence.
-# Usage: verify.sh <doctor|test|cli|cleanup|all>
+# Usage: verify.sh <doctor|test|cli|cleanup|all|ci>
 set -uo pipefail
 
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -55,7 +55,7 @@ doctor() {
   if uv run --no-sync python -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then echo "  PASS python $pv >= 3.10"; else echo "  FAIL python $pv < 3.10"; return 1; fi
 }
 
-# CI's test job in order, the changelog job, then the wheel's py.typed check.
+# CI checks the changelog in a separate job with the full Git history.
 test_gate() {
   gate lint uv run --no-sync ruff check .
   gate format uv run --no-sync ruff format --check .
@@ -66,11 +66,17 @@ test_gate() {
   fi
   grep -E '^Ran [0-9]+ tests' "$ART/unittest.stderr" | sed 's/^/  /'
   if grep '^SKIP ' "$ART/unittest.stderr"; then SKIPPED=1; fi
-  if grep -E 'ResourceWarning' "$ART/unittest.stderr" >/dev/null; then echo "  FAIL unclosed-resource warning in test output"; FAILED=1; fi
-  gate changelog "$ROOT/.agents/skills/verify-snaffle/scripts/changelog.sh"
+  if [ "$1" != ci ]; then
+    gate changelog "$ROOT/.agents/skills/verify-snaffle/scripts/changelog.sh"
+  fi
   rm -rf "$ART/dist"
   gate build uv build --out-dir "$ART/dist"
   if unzip -l "$ART"/dist/*.whl 2>/dev/null | grep -E 'snaffle/py\.typed$' >/dev/null; then echo "  PASS wheel ships snaffle/py.typed"; else echo "  FAIL wheel lacks snaffle/py.typed"; FAILED=1; fi
+  gate wheel bash "$ROOT/.agents/skills/verify-snaffle/scripts/wheel.sh" "$ART"/dist/*.whl
+  if grep -F 'ResourceWarning' "$ART"/{unittest,wheel}.{stdout,stderr} >/dev/null; then
+    echo "  FAIL unclosed-resource warning in test output"
+    FAILED=1
+  fi
 }
 
 # The real user path: `snaffle <METHOD> <url>` against a local server this run starts.
@@ -143,10 +149,10 @@ cleanup() {
 
 case "${1:-}" in
   doctor) doctor || FAILED=1 ;;
-  test) test_gate ;;
+  test) test_gate "$1" ;;
   cli) cli ;;
   cleanup) cleanup ;;
-  all) if doctor; then test_gate; cli; else FAILED=1; echo "  doctor failed: not driving this checkout"; fi; cleanup ;;
+  all|ci) if doctor; then test_gate "$1"; cli; else FAILED=1; echo "  doctor failed: not driving this checkout"; fi; cleanup ;;
   *) sed -n '2,3p' "$0"; exit 2 ;;
 esac
 result "$1"

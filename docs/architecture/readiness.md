@@ -126,11 +126,11 @@ The loopback checks confirmed them. The review also identified a limit of
 a redirect opt-out. It can stop the next outbound request while the session
 still reads the redirect response.
 
-## Proposed verification and release work
+## Verification and release work
 
-- **Each pull request.** Align CI with the local gate's skip and resource
-  checks. Exercise an installed wheel outside the checkout. Add Python 3.15
-  to CI after checking the matrix. Plan retirement of Python 3.10 under the
+- **Each pull request.** The [CI matrix](../../.github/workflows/ci.yml)
+  uses the local gate's skip and resource checks. It tests the installed
+  wheel outside the checkout. Plan retirement of Python 3.10 under the
   [upstream support schedule](https://devguide.python.org/versions/).
 - **Scheduled checks.** Compare minimum and recent compatible dependencies,
   review advisories and run platform smoke tests. Keep ordinary development
