@@ -130,28 +130,24 @@ the scripts in the checkout. Both still run in the full gate.
 
 ### Minimum runtime dependencies
 
-The lock can hide a runtime requirement that is too low. After the full gate,
-use its wheel to check request paths and proxy selection in a fresh environment.
-Read the direct dependencies from `pyproject.toml` so uv chooses their lowest
-compatible versions. Install the test helper separately.
+The lock can hide a runtime requirement that is too low. Compare the minimum
+direct dependencies and the latest compatible versions in fresh environments.
+Both commands build and test the wheel with the optional codecs.
 
 ```bash
-(
-  set -e
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
-  export UV_PROJECT_ENVIRONMENT="$work/venv"
-  uv venv "$UV_PROJECT_ENVIRONMENT"
-  python="$UV_PROJECT_ENVIRONMENT/bin/python"
-  uv pip install --python "$python" --resolution lowest-direct \
-    -r pyproject.toml "${artifacts:?}"/dist/*.whl
-  uv pip install --python "$python" typing-extensions
-  uv pip check --python "$python"
-  uv run --no-sync python -X dev -W error -m unittest \
-    tests.test_http_client.TestRequestTarget \
-    tests.test_http_client.TestHTTPClient.test_no_proxy_matches_whole_domain_labels
-)
+UV_PYTHON=3.11 .agents/skills/verify-snaffle/scripts/verify.sh lowest-direct
+UV_PYTHON=3.11 .agents/skills/verify-snaffle/scripts/verify.sh highest
 ```
+
+Both checks require compatible wheels for the selected interpreter and
+platform. [uv's lowest-direct strategy](https://docs.astral.sh/uv/concepts/resolution/#resolution-strategy)
+still selects recent transitive dependencies. Check the printed versions
+before drawing conclusions about a specific minimum.
+
+The [compatibility workflow](.github/workflows/compatibility.yml) runs weekly
+and on manual dispatch. It also runs locked smoke tests on macOS and Windows
+and checks the lockfile with `uv audit --locked`. The pinned uv marks that
+command experimental. Review upstream advisories even if the audit passes.
 
 ## Testing notes
 

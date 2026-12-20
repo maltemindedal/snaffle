@@ -44,6 +44,14 @@ The test gate prints the name and reason for each skip. Skipping
 `TestSpeedupsExtra` fails the gate. Other skips give `RESULT: PASS with SKIP`
 when the remaining checks pass.
 
+## Dependency checks
+
+For a compatibility run, use `verify.sh lowest-direct` or `verify.sh highest`.
+Each builds a wheel, resolves compatible binary packages in a temporary
+environment and runs the full test suite. These steps need index access
+unless the packages are cached. They leave the development environment
+and lockfile alone. See [the gate notes](features/quality-gate.md).
+
 ## Evidence
 
 Every step leaves `<name>.cmd`, `.stdout`, `.stderr` and `.exit` under
@@ -52,11 +60,11 @@ Every step leaves `<name>.cmd`, `.stdout`, `.stderr` and `.exit` under
 `dist/`. Use a fresh `VERIFY_ARTIFACTS` directory per run. Quote the
 `RESULT:` line, the `Ran N tests` line and any `SKIP` lines.
 
-The build steps (`test`, `all` and `ci`) stop before opening logs if
-`dist/` or `build.json` already exists. Keep the old directory and choose a
-fresh one. After the wheel checks, `build.json` identifies both artifacts
-and the environment that tested the wheel. The CLI drive can still fail.
-Check the final `RESULT:` line too.
+All steps that build distributions stop before opening logs if `dist/` or
+`build.json` already exists. Keep the old directory and choose a fresh one.
+For `test`, `all` and `ci`, `build.json` identifies both artifacts and the
+environment that tested the wheel. The CLI drive can still fail. Check the
+final `RESULT:` line too.
 
 The wheel check installs the built package with locked runtime dependencies.
 It takes the public API tests and executable examples from the source archive

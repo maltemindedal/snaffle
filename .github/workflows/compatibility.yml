@@ -1,0 +1,65 @@
+name: Compatibility
+
+on:
+  schedule:
+    - cron: "23 6 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.check }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, check: lowest-direct}
+          - {os: ubuntu-24.04, check: highest}
+          - {os: ubuntu-24.04, check: audit}
+          - {os: macos-15, check: smoke}
+          - {os: windows-2025, check: smoke}
+    env:
+      UV_PYTHON: "3.11"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.UV_PYTHON }}
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.17"
+
+      - name: Audit locked dependencies
+        if: matrix.check == 'audit'
+        run: uv audit --locked
+
+      - name: Test compatible runtime dependencies
+        if: matrix.check == 'lowest-direct' || matrix.check == 'highest'
+        env:
+          MODE: ${{ matrix.check }}
+          VERIFY_ARTIFACTS: ${{ runner.temp }}/snaffle-compatibility
+        run: |
+          .agents/skills/verify-snaffle/scripts/verify.sh "$MODE" || {
+            tail -n 100 "$VERIFY_ARTIFACTS"/*.stderr
+            exit 1
+          }
+
+      - name: Install locked dependencies
+        if: matrix.check == 'smoke'
+        run: uv sync --locked --group dev --extra speedups
+
+      - name: Check imports, CLI requests and redirects
+        if: matrix.check == 'smoke'
+        run: >-
+          uv run --no-sync python -X dev -W error -m tests._verify
+          tests.test_init tests.test_guard_public_modules
+          tests.test_main.TestJSONInput tests.test_main.TestRedirects
+          tests.test_http_client.TestRequestTarget

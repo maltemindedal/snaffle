@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drive Snaffle the way a contributor and a CLI user do, and keep the evidence.
-# Usage: verify.sh <doctor|test|cli|cleanup|all|ci>
+# Usage: verify.sh <doctor|test|cli|cleanup|all|ci|lowest-direct|highest>
 set -uo pipefail
 
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -56,17 +56,25 @@ doctor() {
   if uv run --no-sync python -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then echo "  PASS python $pv >= 3.10"; else echo "  FAIL python $pv < 3.10"; return 1; fi
 }
 
-# CI checks the changelog in a separate job with the full Git history.
-test_gate() {
-  gate lint uv run --no-sync ruff check .
-  gate format uv run --no-sync ruff format --check .
-  gate ty uv run --no-sync ty check
-  gate unittest uv run --no-sync python -X dev -W error -m tests._verify discover tests
+run_suite() {
+  gate unittest "$@"
   if [ "$(cat "$ART/unittest.exit")" = 0 ]; then
     expect "unittest reports OK" "$ART/unittest.stderr" '^OK'
   fi
   grep -E '^Ran [0-9]+ tests' "$ART/unittest.stderr" | sed 's/^/  /'
   if grep '^SKIP ' "$ART/unittest.stderr"; then SKIPPED=1; fi
+  if grep -F 'ResourceWarning' "$ART"/unittest.{stdout,stderr} >/dev/null; then
+    echo "  FAIL unclosed-resource warning in test output"
+    FAILED=1
+  fi
+}
+
+# CI checks the changelog in a separate job with the full Git history.
+test_gate() {
+  gate lint uv run --no-sync ruff check .
+  gate format uv run --no-sync ruff format --check .
+  gate ty uv run --no-sync ty check
+  run_suite uv run --no-sync python -X dev -W error -m tests._verify discover tests
   if [ "$1" != ci ]; then
     gate changelog "$ROOT/.agents/skills/verify-snaffle/scripts/changelog.sh"
   fi
@@ -74,7 +82,7 @@ test_gate() {
   if unzip -l "$ART"/dist/*.whl 2>/dev/null | grep -E 'snaffle/py\.typed$' >/dev/null; then echo "  PASS wheel ships snaffle/py.typed"; else echo "  FAIL wheel lacks snaffle/py.typed"; FAILED=1; fi
   gate wheel bash "$ROOT/.agents/skills/verify-snaffle/scripts/wheel.sh" "$ART"/dist/*.whl "$ART"/dist/*.tar.gz
   if grep '^SKIP ' "$ART/wheel.stderr"; then SKIPPED=1; fi
-  if grep -F 'ResourceWarning' "$ART"/{unittest,wheel}.{stdout,stderr} >/dev/null; then
+  if grep -F 'ResourceWarning' "$ART"/wheel.{stdout,stderr} >/dev/null; then
     echo "  FAIL unclosed-resource warning in test output"
     FAILED=1
   fi
@@ -151,7 +159,7 @@ cleanup() {
 # Reserve the build directory before the first log is opened. Two runs
 # sharing a path must never remove or overwrite each other's distributions.
 case "${1:-}" in
-  test|all|ci)
+  test|all|ci|lowest-direct|highest)
     if [ -e "$ART/build.json" ] || ! mkdir "$ART/dist"; then
       echo "  FAIL use a fresh VERIFY_ARTIFACTS directory (cannot start a build in $ART)"
       FAILED=1
@@ -161,6 +169,12 @@ esac
 
 case "${1:-}" in
   doctor) doctor || FAILED=1 ;;
+  lowest-direct|highest)
+    gate build uv build --out-dir "$ART/dist"
+    if [ "$FAILED" = 0 ]; then
+      run_suite bash "$ROOT/.agents/skills/verify-snaffle/scripts/compatibility.sh" "$1" "$ART"/dist/*.whl
+      cat "$ART/unittest.stdout"
+    fi ;;
   test) test_gate "$1" ;;
   cli) cli ;;
   cleanup) cleanup ;;
