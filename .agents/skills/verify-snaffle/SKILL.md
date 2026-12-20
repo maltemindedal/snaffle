@@ -26,10 +26,13 @@ interpreter. Run it first whenever a result looks odd. `all` stops if it fails.
 ## Drive
 
 ```bash
-.agents/skills/verify-snaffle/scripts/verify.sh test     # ruff, format, ty, unittest -X dev -W error, changelog, build + py.typed
+.agents/skills/verify-snaffle/scripts/verify.sh test     # ruff, format, ty, unittest, changelog, build and installed wheel
 .agents/skills/verify-snaffle/scripts/verify.sh cli      # help, GET 200, GET 404, verbose POST 201
 .agents/skills/verify-snaffle/scripts/verify.sh all      # doctor, test, cli, cleanup
 ```
+
+Use `all` locally. The CI matrix uses `ci` for the same checks except
+the changelog, which has its own job with full Git history.
 
 `cli` checks help, a GET whose body names the run, and the 404 error on
 stdout. A verbose POST must send the JSON and both headers to the server
@@ -48,6 +51,10 @@ Every step leaves `<name>.cmd`, `.stdout`, `.stderr` and `.exit` under
 `VERIFY_ARTIFACTS`), plus `server.log`, the served `www/` and the built
 `dist/`. Use a fresh `VERIFY_ARTIFACTS` directory per run. Quote the
 `RESULT:` line, the `Ran N tests` line and any `SKIP` lines.
+
+The wheel check installs the built package in a temporary environment with
+locked runtime dependencies. See `wheel.stderr` for the public API tests and
+`wheel.stdout` for both help commands. The temporary environment is removed.
 
 The test step also fails on any `ResourceWarning` in the unittest output,
 because `-W error` does not fail the run on an unclosed socket (see `AGENTS.md`).

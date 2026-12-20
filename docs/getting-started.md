@@ -8,7 +8,8 @@ Budget about ten minutes.
 
 You need:
 
-- **Python 3.10 or newer.** Check with `python --version`.
+- **Python 3.10 or newer.** Check with `python --version`. The
+  [CI matrix](../.github/workflows/ci.yml) lists the versions tested.
 - **[uv](https://docs.astral.sh/uv/).** Snaffle is developed against uv, and
   every command here uses it. Install instructions are on the uv site.
 - **Git**, to clone the repository.

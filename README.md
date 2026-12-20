@@ -110,7 +110,7 @@ src/snaffle/   The package (import name: snaffle). src-layout, so tests
                exercise the installed distribution.
 tests/         One unittest module per source module.
 docs/          All documentation. Start at docs/README.md.
-.github/       CI: lint, format, ty, tests on every supported Python, wheel build.
+.github/       CI runs the gate and checks the installed wheel on each tested Python.
 .agents/       Project skills for coding agents (verify-snaffle).
 .claude/       A symlink per skill in .agents/, for Claude Code.
 ```

@@ -57,7 +57,7 @@ class TestCLIDrive(unittest.TestCase):
                 VERIFY_ARTIFACTS=directory,
                 PATH=directory + os.pathsep + os.environ["PATH"],
             )
-            for step, code in (("cleanup", 0), ("all", 1)):
+            for step, code in (("cleanup", 0), ("all", 1), ("ci", 1)):
                 with (
                     self.subTest(step=step),
                     subprocess.Popen(["sleep", "60"]) as other,
@@ -68,8 +68,9 @@ class TestCLIDrive(unittest.TestCase):
                             [VERIFY, step], env=env, capture_output=True, text=True
                         )
                         self.assertEqual(result.returncode, code, result.stdout)
-                        if step == "all":
+                        if step != "cleanup":
                             self.assertIn("doctor failed", result.stdout)
+                            self.assertFalse((artifacts / "unittest.cmd").exists())
                         self.assertIsNone(
                             other.poll(), "signalled an unrelated process"
                         )

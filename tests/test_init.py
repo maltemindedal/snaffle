@@ -37,13 +37,16 @@ class TestPublicAPI(unittest.TestCase):
             snaffle.does_not_exist  # noqa: B018
 
     def test_import_does_not_pull_in_requests(self) -> None:
-        """Guard the start-up win at the package level, not just the CLI's."""
-        probe = "import sys, snaffle; sys.exit(1 if 'requests' in sys.modules else 0)"
+        """Importing the package should load neither Requests nor tqdm."""
+        probe = (
+            "import sys, snaffle; "
+            "sys.exit('requests' in sys.modules or 'tqdm' in sys.modules)"
+        )
         result = subprocess.run(
             [sys.executable, "-c", probe], capture_output=True, text=True
         )
         self.assertEqual(
-            result.returncode, 0, f"requests was imported by `import snaffle`: {result}"
+            result.returncode, 0, f"unexpected import on the package path: {result}"
         )
 
 
