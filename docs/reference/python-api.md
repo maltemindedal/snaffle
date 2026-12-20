@@ -165,7 +165,7 @@ Raises:
 | `ValueError` | `method` is not in `allowed_methods`. Raised before any network access. |
 | `ResponseError` | The response carried a 4xx or 5xx status. |
 | `HTTPConnectionError` | `requests` reported a connection error, or the retries for one ran out. |
-| `HTTPClientError` | Any other failure `requests` reports, and urllib3's `LocationValueError` for a host it cannot parse. |
+| `HTTPClientError` | Other request failures, including an upload that cannot rewind or a host urllib3 cannot parse. |
 
 A retryable status that is still failing on the last attempt is a
 `ResponseError` carrying that status. The adapter is built with
@@ -248,7 +248,7 @@ Exception
 
 Catching `HTTPClientError` catches all three. Each carries a message string; the
 original exception is attached as `__cause__`. It comes from `requests`, or from
-urllib3 when a host cannot be parsed.
+urllib3 when a host cannot be parsed or a retry cannot rewind the body.
 
 ```python
 try:
@@ -310,16 +310,18 @@ The last row describes an ordinary error like 404. urllib3 also honours
 ...     policy.is_retry("GET", 413)
 ...     policy.is_retry("GET", 413, has_retry_after=True)
 ...     policy.is_retry("POST", 413, has_retry_after=True)
+...     policy.other
 False
 True
 False
+0
 ```
 
 The method filter for read errors and statuses does not cover every
-transport error. urllib3 can retry errors it classifies as
+transport error. The default adapter disables retries for errors classified as
 [`other`](https://urllib3.readthedocs.io/en/stable/reference/urllib3.util.html#urllib3.util.Retry)
-after transmission. A failed call does not tell you whether the server
-applied a write.
+because they can occur after transmission. A failed call does not tell you
+whether the server applied a write.
 
 ### Redirects and uploads
 
@@ -328,6 +330,11 @@ A 307 or 308 can send a `POST` or `PATCH` body to another destination even
 with `retries=1`. Set `allow_redirects=False` to prevent that follow-up
 request. Check the returned status before treating the operation as complete.
 
-For uploads, the same method and URL do not guarantee the same body.
+The default adapter permits replay of prepared bytes and files that
+`requests` can rewind to a recorded position. It stops before replaying
+a consumed iterator or other one-shot stream. In that case `HTTPClientError`
+chains the `UnrewindableBodyError` from urllib3 (retry) or `requests`
+(redirect). A session you pass supplies its own adapters.
+
 See [one-shot uploads](../guides/using-as-a-library.md#one-shot-uploads)
 before passing an iterator as `data`.

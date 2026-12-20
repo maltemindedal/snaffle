@@ -117,11 +117,14 @@ only a session it built**, because one it was given may be shared. See
 
 A connection that never opened can be retried for any method. urllib3
 applies a method filter to read errors while waiting for headers and to
-retryable statuses. Other transport failures can fall outside this filter.
+retryable statuses. The default adapter disables retries for errors outside
+these categories because the method filter does not cover them.
 A read failure during body consumption comes after the adapter retry loop.
 
 Redirects happen in the session, above the adapter. A redirect can send a
-write to a second URL. A one-shot upload may already be exhausted by then.
+write to a second URL. The default adapter refuses to send a one-shot
+upload again. It checks the prepared body so form data, JSON and multipart
+uploads already encoded by the session keep their usual retry behaviour.
 See [ADR 0001](decisions/0001-selective-retries-and-connection-pooling.md)
 and the [retry reference](../reference/python-api.md#retry-behaviour).
 

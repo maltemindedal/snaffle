@@ -7,13 +7,14 @@ of paying for a fresh handshake each time.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from io import DEFAULT_BUFFER_SIZE
 from types import TracebackType
-from typing import Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.exceptions import LocationValueError
+from urllib3.exceptions import LocationValueError, UnrewindableBodyError
 from urllib3.util.retry import Retry
 
 from snaffle._download import buffer_into, release, should_buffer
@@ -21,6 +22,14 @@ from snaffle._terminal import for_stdout
 from snaffle.exceptions import HTTPClientError, HTTPConnectionError, ResponseError
 
 __all__ = ["HTTPClient", "ProgressBar"]
+
+if TYPE_CHECKING:
+    from typing_extensions import override as _override
+else:
+    # typing.override requires Python 3.12. Keep typing_extensions dev-only.
+    def _override(method: Any) -> Any:
+        return method
+
 
 #: Lets `__enter__` return the type of a subclass. `typing.Self` needs Python 3.11
 #: and this package supports 3.10.
@@ -65,6 +74,79 @@ def _redacted(kwargs: Mapping[str, Any]) -> dict[str, Any]:
     return shown
 
 
+@runtime_checkable
+class _Reader(Protocol):
+    """File-like uploads can supply read() without supporting iteration."""
+
+    def read(self, size: int, /) -> bytes | str: ...
+
+
+class _OneShotBody:
+    """Let urllib3 retry a connection only until it starts reading the upload."""
+
+    def __init__(self, body: _Reader | Iterable[bytes | str]) -> None:
+        self._body = body
+        self._started = False
+
+    def tell(self) -> int:
+        """Give urllib3 a starting position so it calls seek before retrying."""
+        return 0
+
+    def seek(self, offset: int) -> None:
+        """Refuse a rewind once any part of the stream might have been sent."""
+        if self._started or offset != 0:
+            raise OSError("Cannot rewind a one-shot upload")
+
+    def __iter__(self) -> Iterator[bytes | str]:
+        """Stream a reader or iterable without retaining a copy."""
+        self._started = True
+        if isinstance(self._body, _Reader):
+            while chunk := self._body.read(DEFAULT_BUFFER_SIZE):
+                yield chunk
+        else:
+            yield from self._body
+
+
+def _is_buffer(body: Any) -> bool:
+    """Match urllib3, which reads files first and sends buffers in one piece."""
+    if hasattr(body, "read"):
+        return False
+    try:
+        with memoryview(body):
+            return True
+    except TypeError:
+        return False
+
+
+class _UploadAdapter(HTTPAdapter):
+    """Protect uploads at the boundary shared by retries and redirects."""
+
+    @_override
+    def send(
+        self, request: requests.PreparedRequest, *args: Any, **kwargs: Any
+    ) -> requests.Response:
+        """Keep prepared bytes and rewindable files on the normal retry path."""
+        body = request.body
+        # Requests copies the prepared request on a 307 or 308, sharing its body.
+        if isinstance(body, _OneShotBody):
+            raise requests.exceptions.UnrewindableBodyError(
+                "Cannot resend a one-shot upload", request=request
+            )
+        # Requests records the initial file position during preparation. Without
+        # it, even a reader with seek() can reach a redirect at end of file.
+        if (
+            body is not None
+            and not isinstance(body, (str, bytes))
+            and not _is_buffer(body)
+            and not (
+                isinstance(getattr(request, "_body_position", None), int)
+                and callable(getattr(body, "seek", None))
+            )
+        ):
+            request.body = _OneShotBody(body)
+        return super().send(request, *args, **kwargs)
+
+
 class ProgressBar(Protocol):
     """Protocol for the subset of progress-bar methods used by the client.
 
@@ -107,16 +189,18 @@ class HTTPClient:
 
     * connection failures, for every method, because a request that never reached
       the server cannot have been acted on twice;
-    * read failures and the statuses in :attr:`RETRY_STATUSES`, for idempotent
-      methods only, so a ``POST`` that may already have been processed is never
-      replayed.
+    * read failures before the response body and eligible statuses, for
+      idempotent methods only.
+
+    Redirects are separate. A redirect can repeat a write. The default
+    adapter refuses to resend a one-shot upload once reading starts.
 
     The backoff means a request that is going to fail takes longer to say so, in
     exchange for not hammering a server that is already struggling.
 
     Attributes:
         timeout (int): The request timeout in seconds.
-        retries (int): The total number of attempts made for a failed request.
+        retries (int): Attempt budget per call to the default adapter.
         verbose (bool): Whether to log requests and responses.
         show_progress (bool): Whether to show progress for large downloads.
         allowed_methods (frozenset): The methods this instance accepts, read by
@@ -148,7 +232,8 @@ class HTTPClient:
 
         Args:
             timeout (int, optional): The timeout for HTTP requests in seconds. Defaults to 30.
-            retries (int, optional): The total number of attempts for failed requests. Defaults to 3.
+            retries (int, optional): Attempt budget per call to the default
+                adapter, including the first attempt. Defaults to 3.
             verbose (bool, optional): Whether to log requests and responses. Defaults to False.
             show_progress (bool, optional): Whether to show progress for large downloads. Defaults to False.
             session (requests.Session, optional): A session to send through. Defaults
@@ -183,6 +268,8 @@ class HTTPClient:
         # `retries` counts total attempts; urllib3 counts retries after the first.
         retry = Retry(
             total=retries - 1,
+            # Unclassified errors can follow delivery and bypass the method filter.
+            other=0,
             status_forcelist=sorted(cls.RETRY_STATUSES),
             backoff_factor=0.3,
             respect_retry_after_header=True,
@@ -192,7 +279,7 @@ class HTTPClient:
             retry_after_max=120,
             raise_on_status=False,
         )
-        adapter = HTTPAdapter(
+        adapter = _UploadAdapter(
             max_retries=retry,
             pool_connections=cls.POOL_SIZE,
             pool_maxsize=cls.POOL_SIZE,
@@ -260,7 +347,8 @@ class HTTPClient:
             ValueError: If the specified HTTP method is not supported.
             HTTPConnectionError: If a connection error occurs after all retries.
             ResponseError: If an HTTP error status code is received after all retries.
-            HTTPClientError: For other request-related errors.
+            HTTPClientError: If an upload cannot be rewound, or for other
+                request-related errors.
         """
         normalized_method = self._validate_method(method)
         verbose = self.verbose
@@ -317,10 +405,13 @@ class HTTPClient:
             if verbose:
                 print(for_stdout(f"[VERBOSE] ConnectionError: {e}"))
             raise HTTPConnectionError(f"Failed to connect to {url}: {e!s}") from e
-        except (requests.exceptions.RequestException, LocationValueError) as e:
-            # urllib3 raises `LocationValueError` for a host it cannot encode, and
-            # `requests` does not wrap it when the host comes from a redirect or
-            # only fails once the connection is being made.
+        except (
+            requests.exceptions.RequestException,
+            LocationValueError,
+            UnrewindableBodyError,
+        ) as e:
+            # Requests can let urllib3 errors through when parsing a redirect
+            # host or rewinding an upload for a retry.
             if verbose:
                 print(for_stdout(f"[VERBOSE] RequestException: {e}"))
             raise HTTPClientError(f"Request failed: {e!s}") from e

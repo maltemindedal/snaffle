@@ -11,6 +11,7 @@ import socketserver
 import threading
 import unittest
 import weakref
+from array import array
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar, NoReturn, cast
@@ -25,6 +26,8 @@ from urllib3.exceptions import (
     ConnectTimeoutError,
     LocationParseError,
     ReadTimeoutError,
+    SSLError,
+    UnrewindableBodyError,
 )
 from urllib3.util.retry import Retry
 
@@ -552,6 +555,15 @@ class TestInjectedSession(unittest.TestCase):
                 client.close()
             mock_close.assert_not_called()
 
+    def test_an_injected_adapter_receives_the_original_upload(self) -> None:
+        """A caller's adapter owns its upload and retry policy."""
+        adapter = _RecordingAdapter()
+        body = iter([b"hello"])
+        with _session_over(adapter) as session, HTTPClient(session=session) as client:
+            client.put("https://example.com/", data=body)
+        self.assertIs(adapter.requests[0].body, body)
+        self.assertEqual(list(body), [b"hello"])
+
     def test_retries_do_not_reach_an_injected_session(self) -> None:
         """Test `retries` configures the default session and nothing else.
 
@@ -689,6 +701,21 @@ class TestRetryWithoutASocket(unittest.TestCase):
 
         self.assertEqual(pool.attempts, 3)
 
+    def test_an_unclassified_transport_error_is_not_retried(self) -> None:
+        """A TLS error gives the adapter no assurance that delivery failed."""
+        for verb in ("POST", "PATCH", "PUT"):
+            with self.subTest(verb=verb):
+                pool = _NoSocketPool(lambda: SSLError("ambiguous delivery"))
+                with (
+                    self._client(2, pool) as client,
+                    self.assertRaises(HTTPConnectionError) as caught,
+                ):
+                    client.make_request(verb, "http://never.invalid/", data=b"body")
+                self.assertIsInstance(
+                    caught.exception.__cause__, requests.exceptions.SSLError
+                )
+                self.assertEqual(pool.attempts, 1)
+
     def test_a_read_timeout_maps_by_method(self) -> None:
         """Test the documented mapping of a read timeout, for every verb.
 
@@ -741,6 +768,143 @@ class TestRetryWithoutASocket(unittest.TestCase):
             client.get("http://never.invalid/thing")
 
         self.assertEqual(pool.attempts, 1)
+
+
+class _UploadHandler(_QuietHandler):
+    """Records the whole upload before asking for a retry or a redirect."""
+
+    uploads: ClassVar[list[tuple[str, bytes]]] = []
+
+    def _body(self) -> bytes:
+        """Read the fixed-length or chunked body that requests sends."""
+        if self.headers.get("Transfer-Encoding") != "chunked":
+            return self.rfile.read(int(self.headers["Content-Length"]))
+        body = bytearray()
+        while size := int(self.rfile.readline(), 16):
+            body.extend(self.rfile.read(size))
+            self.rfile.readline()
+        self.rfile.readline()
+        return bytes(body)
+
+    def do_PUT(self) -> None:
+        """The second attempt succeeds even if it sent the wrong bytes."""
+        self.uploads.append((self.path, self._body()))
+        if self.path == "/disconnect" and len(self.uploads) == 1:
+            self.close_connection = True
+        elif self.path in ("/307", "/308"):
+            self.send_response(int(self.path[1:]))
+            self.send_header("Location", "/target")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif self.path == "/retry" and len(self.uploads) == 1:
+            self.send_body(503, b"")
+        else:
+            self.send_body(200, b"")
+
+    do_POST = do_PUT
+    do_PATCH = do_PUT
+
+
+class TestUploadReplay(_LocalServerTestCase):
+    """A repeat must send the original bytes or stop before the next request."""
+
+    handler = _UploadHandler
+    uploads: ClassVar[list[tuple[str, bytes]]] = _UploadHandler.uploads
+
+    @override
+    def setUp(self) -> None:
+        self.uploads.clear()
+
+    def test_an_iterator_cannot_be_retried_as_an_empty_put(self) -> None:
+        """The adapter must stop a second PUT even if the server would accept it."""
+        with (
+            HTTPClient(retries=2) as client,
+            self.assertRaises(HTTPClientError) as caught,
+        ):
+            client.put(self.base_url + "/retry", data=iter([b"hel", b"lo"]))
+        self.assertIsInstance(caught.exception.__cause__, UnrewindableBodyError)
+        self.assertEqual(self.uploads, [("/retry", b"hello")])
+
+    def test_redirects_cannot_replay_an_iterator(self) -> None:
+        """Requests can follow a redirect even with adapter retries disabled."""
+        with HTTPClient(retries=1) as client:
+            for method, path in (("PUT", "/307"), ("POST", "/308"), ("PATCH", "/307")):
+                with self.subTest(method=method):
+                    self.uploads.clear()
+                    with self.assertRaises(HTTPClientError) as caught:
+                        client.make_request(
+                            method, self.base_url + path, data=iter([b"hello"])
+                        )
+                    self.assertIsInstance(
+                        caught.exception.__cause__,
+                        requests.exceptions.UnrewindableBodyError,
+                    )
+                    self.assertEqual(self.uploads, [(path, b"hello")])
+
+    def test_a_reader_without_tell_cannot_be_replayed_after_a_lost_reply(self) -> None:
+        """The server can read the entire upload before the connection breaks."""
+
+        class Reader:
+            def __init__(self) -> None:
+                self.read = io.BytesIO(b"hello").read
+
+        with (
+            HTTPClient(retries=2) as client,
+            self.assertLogs("urllib3", "WARNING"),
+            self.assertRaises(HTTPClientError) as caught,
+        ):
+            client.put(self.base_url + "/disconnect", data=Reader())
+        self.assertIsInstance(caught.exception.__cause__, UnrewindableBodyError)
+        self.assertEqual(self.uploads, [("/disconnect", b"hello")])
+
+    def test_a_single_send_still_accepts_an_iterator(self) -> None:
+        """An explicit redirect opt-out returns the original redirect response."""
+        with HTTPClient(retries=1) as client:
+            response = client.put(
+                self.base_url + "/307", data=iter([b"hello"]), allow_redirects=False
+            )
+            self.assertEqual(response.status_code, 307)
+            self.assertEqual(
+                client.put(self.base_url + "/ok", data=iter([b"ok"])).status_code, 200
+            )
+        self.assertEqual(self.uploads, [("/307", b"hello"), ("/ok", b"ok")])
+
+    def test_connect_failure_leaves_the_iterator_available(self) -> None:
+        """A failure before transmission still permits a complete upload."""
+        connect = HTTPConnectionPool._new_conn
+        attempts = 0
+
+        def fail_once(pool: HTTPConnectionPool) -> Any:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise ConnectTimeoutError("no connection")
+            return connect(pool)
+
+        with (
+            HTTPClient(retries=2) as client,
+            patch.object(HTTPConnectionPool, "_new_conn", fail_once),
+            self.assertLogs("urllib3", "WARNING"),
+        ):
+            response = client.post(self.base_url + "/ok", data=iter([b"hello"]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(attempts, 2)
+        self.assertEqual(self.uploads, [("/ok", b"hello")])
+
+    def test_replays_keep_bytes_and_the_original_file_offset(self) -> None:
+        """A seekable stream can start part-way through a file."""
+        with HTTPClient(retries=2) as client:
+            for path, target in (("/retry", "/retry"), ("/308", "/target")):
+                with io.BytesIO(b"skiphello") as stream:
+                    stream.seek(4)
+                    for data in (b"hello", array("B", b"hello"), stream):
+                        with self.subTest(path=path, body=type(data).__name__):
+                            self.uploads.clear()
+                            response = client.put(self.base_url + path, data=data)
+                            self.assertEqual(response.status_code, 200)
+                            self.assertEqual(
+                                self.uploads, [(path, b"hello"), (target, b"hello")]
+                            )
 
 
 class _CountingHandler(_QuietHandler):
