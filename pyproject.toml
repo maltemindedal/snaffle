@@ -21,7 +21,8 @@ classifiers = [
     "Programming Language :: Python :: 3.15",
     "Operating System :: OS Independent",
 ]
-dependencies = ["requests>=2.33.1", "tqdm>=4.66.3", "urllib3>=2.8.1"]
+# Keep leading slashes in request paths and match NO_PROXY on domain boundaries.
+dependencies = ["requests>=2.34.2", "tqdm>=4.66.3", "urllib3>=2.8.1"]
 
 [project.optional-dependencies]
 # urllib3 negotiates these content encodings automatically once the codecs are
@@ -48,10 +49,6 @@ snaffle = ["py.typed"]
 dev = [
     "ruff>=0.16.8,<0.18",
     "ty>=0.0.75",
-    # requests ships inline type annotations since 2.34.0, and the types-requests
-    # stubs, which are frozen at 2.33, would shadow them. The floor keeps a
-    # resolution without the lock file from silently losing the annotations.
-    "requests>=2.34.2",
     # Tests need `override` at runtime; the project floor is 3.10 and
     # `typing.override` arrived in 3.12.
     "typing-extensions>=4.6",

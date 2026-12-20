@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verbose output fails before you receive the stream. It discards the partial
   buffer. If cleanup also fails, you still see the original download error.
 
+- Snaffle now requires Requests 2.34.2 or later, including when you install
+  the wheel. Earlier installations could drop a leading slash from a path
+  such as `//files`, breaking signed URLs. A `NO_PROXY` entry for `example.test`
+  now covers that domain and its subdomains while `notexample.test` still
+  uses the configured proxy. The locked installation already had both fixes.
+
 ### Added
 
 - Use `--no-redirects` to see the redirect response without sending a
