@@ -26,7 +26,10 @@ for file in tests/{_isolation,_verify,test_init,test_guard_public_modules,test_d
   cmp "$file" "$work/$file"
 done
 unset PYTHONPATH PYTHONHOME
-cd "$work"
-"$bin/python" -X dev -W error -m tests._verify discover tests
-"$bin/python" -I -m snaffle --help
-"$bin/snaffle" --help
+(
+  cd "$work"
+  "$bin/python" -X dev -W error -m tests._verify discover tests
+  "$bin/python" -I -m snaffle --help
+  "$bin/snaffle" --help
+)
+"$bin/python" -I "$(dirname "$0")/record.py" "$1" "$2"

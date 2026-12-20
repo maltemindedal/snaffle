@@ -6,7 +6,8 @@ set -uo pipefail
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 RUN_ID="${VERIFY_RUN:-$(date +%Y%m%d-%H%M%S)-$$}"
 ART="${VERIFY_ARTIFACTS:-/tmp/snaffle-verify/$RUN_ID}"
-mkdir -p "$ART"
+mkdir -p "$ART" || exit 1
+ART="$(cd "$ART" && pwd -P)" || exit 1
 cd "$ROOT" || exit 1
 
 # run <name> <cmd...>: records command, stdout, stderr and exit code under $ART/<name>.*
@@ -69,7 +70,6 @@ test_gate() {
   if [ "$1" != ci ]; then
     gate changelog "$ROOT/.agents/skills/verify-snaffle/scripts/changelog.sh"
   fi
-  rm -rf "$ART/dist"
   gate build uv build --out-dir "$ART/dist"
   if unzip -l "$ART"/dist/*.whl 2>/dev/null | grep -E 'snaffle/py\.typed$' >/dev/null; then echo "  PASS wheel ships snaffle/py.typed"; else echo "  FAIL wheel lacks snaffle/py.typed"; FAILED=1; fi
   gate wheel bash "$ROOT/.agents/skills/verify-snaffle/scripts/wheel.sh" "$ART"/dist/*.whl "$ART"/dist/*.tar.gz
@@ -148,12 +148,32 @@ cleanup() {
   echo "cleanup done; evidence kept in $ART"
 }
 
+# Reserve the build directory before the first log is opened. Two runs
+# sharing a path must never remove or overwrite each other's distributions.
+case "${1:-}" in
+  test|all|ci)
+    if [ -e "$ART/build.json" ] || ! mkdir "$ART/dist"; then
+      echo "  FAIL use a fresh VERIFY_ARTIFACTS directory (cannot start a build in $ART)"
+      FAILED=1
+      result "$1"
+    fi ;;
+esac
+
 case "${1:-}" in
   doctor) doctor || FAILED=1 ;;
   test) test_gate "$1" ;;
   cli) cli ;;
   cleanup) cleanup ;;
-  all|ci) if doctor; then test_gate "$1"; cli; else FAILED=1; echo "  doctor failed: not driving this checkout"; fi; cleanup ;;
+  all|ci)
+    if doctor; then
+      test_gate "$1"
+      cli
+    else
+      FAILED=1
+      echo "  doctor failed: not driving this checkout"
+      rmdir "$ART/dist"
+    fi
+    cleanup ;;
   *) sed -n '2,3p' "$0"; exit 2 ;;
 esac
 result "$1"

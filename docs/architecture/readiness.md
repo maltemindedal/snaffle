@@ -152,9 +152,10 @@ still reads the redirect response.
   on the lockfile with loopback fixtures.
 - **Before release.** Verify the final wheel and
   [run the packaged tests](../../CONTRIBUTING.md#testing-a-source-archive)
-  from the unpacked source archive. Record the
-  commit, tag, artifact checksums and dependency versions. Identify a known
-  good revision that includes required security fixes for recovery.
+  from the unpacked source archive. Keep the
+  [build record](../../CONTRIBUTING.md#keeping-release-evidence) with the
+  verified artifacts. Identify a known good revision that includes required
+  security fixes for recovery.
 - **Before wider distribution.** Review redistribution notices and authority
   for the [license change](../../CHANGELOG.md). Confirm the distribution
   model and applicable jurisdictions before making compliance claims.

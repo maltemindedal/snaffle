@@ -92,6 +92,23 @@ Run `uv lock` after changing dependencies in `pyproject.toml`. Review and
 commit the lockfile with the change. To apply formatting, run
 `uv run --no-sync ruff format .`. This also covers Python blocks in Markdown.
 
+### Keeping release evidence
+
+Use a fresh artifacts directory for each build. The gate refuses to replace
+an existing `dist/` or `build.json`. Keep both with the final verification
+result. Before release, check the following in `build.json`:
+
+- `commit` is the release revision, `dirty` is false and `tags` includes the
+  intended tag. A shallow checkout can lack tags. Verify from a clean
+  checkout with the release tag available.
+- `packages` lists the versions in the wheel test environment. Keep the
+  lockfile for the development tools and optional codecs.
+- `sha256` matches the files being distributed. Rebuilding can change the
+  digests. Verify the actual files you intend to ship.
+
+The record describes the checkout at verification time. It does not sign
+the files or prove that the entire gate passed.
+
 ### Testing a source archive
 
 From the root of an unpacked source archive, run the packaged tests with
