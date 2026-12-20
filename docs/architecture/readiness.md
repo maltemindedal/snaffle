@@ -150,7 +150,9 @@ still reads the redirect response.
 - **Scheduled checks.** Compare minimum and recent compatible dependencies,
   review advisories and run platform smoke tests. Keep ordinary development
   on the lockfile with loopback fixtures.
-- **Before release.** Verify the final wheel and source archive. Record the
+- **Before release.** Verify the final wheel and
+  [run the packaged tests](../../CONTRIBUTING.md#testing-a-source-archive)
+  from the unpacked source archive. Record the
   commit, tag, artifact checksums and dependency versions. Identify a known
   good revision that includes required security fixes for recovery.
 - **Before wider distribution.** Review redistribution notices and authority

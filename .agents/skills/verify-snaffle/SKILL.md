@@ -52,9 +52,11 @@ Every step leaves `<name>.cmd`, `.stdout`, `.stderr` and `.exit` under
 `dist/`. Use a fresh `VERIFY_ARTIFACTS` directory per run. Quote the
 `RESULT:` line, the `Ran N tests` line and any `SKIP` lines.
 
-The wheel check installs the built package in a temporary environment with
-locked runtime dependencies. See `wheel.stderr` for the public API tests and
-`wheel.stdout` for both help commands. The temporary environment is removed.
+The wheel check installs the built package with locked runtime dependencies.
+It takes the public API tests and executable examples from the source archive
+and compares them with the checkout before running them. See `wheel.stderr`
+for test results and `wheel.stdout` for both help commands. The temporary
+environment is removed.
 
 The test step also fails on any `ResourceWarning` in the unittest output,
 because `-W error` does not fail the run on an unclosed socket (see `AGENTS.md`).

@@ -1,0 +1,7 @@
+# Keep the packaged tests runnable without a checkout.
+include uv.lock tests/_isolation.py tests/_verify.py
+recursive-include docs *.md
+include CHANGELOG.md CONTRIBUTING.md SECURITY.md
+
+# These checks need the Git index or the checkout's verification scripts.
+exclude tests/test_guard_prose.py tests/test_verify.py

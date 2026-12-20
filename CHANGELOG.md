@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The source archive now includes the helpers, documentation and lockfile
+  needed to [run its tests](CONTRIBUTING.md#testing-a-source-archive).
+  Previously the tests failed to import outside a checkout. The installed
+  wheel is unchanged.
+
 - The CLI now reports `Error: timeout is too large` and exits with status 1
   when an integer timeout would overflow the socket timer. Previously it
   printed a traceback. It checks the timeout before loading the HTTP client.

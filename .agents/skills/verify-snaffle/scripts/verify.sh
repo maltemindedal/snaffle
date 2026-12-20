@@ -72,7 +72,8 @@ test_gate() {
   rm -rf "$ART/dist"
   gate build uv build --out-dir "$ART/dist"
   if unzip -l "$ART"/dist/*.whl 2>/dev/null | grep -E 'snaffle/py\.typed$' >/dev/null; then echo "  PASS wheel ships snaffle/py.typed"; else echo "  FAIL wheel lacks snaffle/py.typed"; FAILED=1; fi
-  gate wheel bash "$ROOT/.agents/skills/verify-snaffle/scripts/wheel.sh" "$ART"/dist/*.whl
+  gate wheel bash "$ROOT/.agents/skills/verify-snaffle/scripts/wheel.sh" "$ART"/dist/*.whl "$ART"/dist/*.tar.gz
+  if grep '^SKIP ' "$ART/wheel.stderr"; then SKIPPED=1; fi
   if grep -F 'ResourceWarning' "$ART"/{unittest,wheel}.{stdout,stderr} >/dev/null; then
     echo "  FAIL unclosed-resource warning in test output"
     FAILED=1

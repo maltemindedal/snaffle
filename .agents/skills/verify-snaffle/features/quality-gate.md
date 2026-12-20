@@ -17,10 +17,12 @@ exit 0, unittest must print `OK` with no `ResourceWarning`, and the wheel
 must list `snaffle/py.typed`. The matrix uses `verify.sh ci` and runs the
 changelog check in a separate job.
 
-[wheel.sh](../scripts/wheel.sh) installs the wheel in a fresh environment
-with locked runtime dependencies. From outside the checkout it runs the
-public API and import tests and checks both CLI help commands. Inspect
-`wheel.stderr` and `wheel.stdout` if this fails.
+[wheel.sh](../scripts/wheel.sh) takes the wheel and source archive from
+the same build. It checks the archived test helpers, public API tests,
+executable examples and lockfile against the checkout. It runs those tests
+and both CLI help commands outside the checkout with only the wheel and
+locked runtime dependencies installed. Inspect `wheel.stderr` and
+`wheel.stdout` if this fails.
 
 [The local runner](../../../../tests/_verify.py) reports skipped test names
 and reasons in `unittest.stderr`. If `TestSpeedupsExtra` skips, the gate fails
