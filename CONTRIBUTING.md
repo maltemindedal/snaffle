@@ -8,6 +8,12 @@ the way it is.
 Everyone taking part in the project follows the
 [code of conduct](CODE_OF_CONDUCT.md).
 
+Submit code and documentation you have the right to share under the
+[MIT License](LICENSE). If you include third-party material, identify its
+source and license in the pull request and keep the required notices.
+Changes to the [code of conduct](CODE_OF_CONDUCT.md#attribution) stay under
+CC BY-SA 4.0.
+
 ## Project layout
 
 ```
