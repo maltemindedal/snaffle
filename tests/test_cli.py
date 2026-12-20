@@ -117,15 +117,18 @@ class TestCLI(unittest.TestCase):
 
         Regression: nesting deep enough to exhaust the parser raises
         `RecursionError`, which is not a `ValueError`, so the CLI died with a
-        traceback and printed neither the status nor the body. A server chooses
-        the body. 100,000 levels fails on every supported Python.
+        traceback and printed neither the status nor the body. The depth that
+        triggers this error varies with the interpreter and platform.
         """
-        body = "[" * 100_000 + "]" * 100_000
+        body = "[[1]]"
         mock_request.return_value = self._build_response(
             text=body, headers={"content-type": "application/json"}
         )
 
-        with patch("sys.stdout", new=io.StringIO()) as fake_stdout:
+        with (
+            patch("snaffle.cli.json.loads", side_effect=RecursionError),
+            patch("sys.stdout", new=io.StringIO()) as fake_stdout,
+        ):
             exit_code = main(["GET", "https://api.example.com"])
 
         output = fake_stdout.getvalue()
@@ -231,10 +234,12 @@ class TestCLI(unittest.TestCase):
 
     @patch(MAKE_REQUEST)
     def test_json_too_deep_to_parse_is_rejected(self, request: MagicMock) -> None:
-        """Pass the document in process because it exceeds OS argument limits."""
-        body = "[" * 100_000 + "]" * 100_000
-        with patch("sys.stdout", new_callable=io.StringIO) as output:
-            code = main(["POST", "http://127.0.0.1:9/", "-d", body])
+        """Exercise parser exhaustion independently of the host's stack size."""
+        with (
+            patch("snaffle.cli.json.loads", side_effect=RecursionError),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            code = main(["POST", "http://127.0.0.1:9/", "-d", "[[]]"])
         request.assert_not_called()
         self.assertEqual(code, 1)
         self.assertIn("nested too deeply", output.getvalue())
