@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import unittest
-from importlib.metadata import version
+from importlib.metadata import metadata, version
 
 from tests._isolation import setUpModule  # noqa: F401
 
@@ -30,6 +30,14 @@ class TestPublicAPI(unittest.TestCase):
     def test_version_comes_from_installed_metadata(self) -> None:
         """Test `__version__` is not a second, hand-maintained copy."""
         self.assertEqual(snaffle.__version__, version("snaffle"))
+
+    def test_installed_python_requirement(self) -> None:
+        """The installer must reject Python 3.10 even outside the checkout."""
+        package = metadata("snaffle")
+        self.assertEqual(package["Requires-Python"], ">=3.11")
+        classifiers = package.get_all("Classifier", [])
+        self.assertIn("Programming Language :: Python :: 3.11", classifiers)
+        self.assertNotIn("Programming Language :: Python :: 3.10", classifiers)
 
     def test_unknown_attribute_raises_attribute_error(self) -> None:
         """Test the lazy hook still reports genuinely missing names."""

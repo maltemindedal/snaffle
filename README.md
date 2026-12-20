@@ -19,7 +19,7 @@ snaffle GET https://httpbin.org/get
 
 ## Quick start
 
-Requires **Python 3.10+** and **[uv](https://docs.astral.sh/uv/)**. Snaffle is
+Requires **Python 3.11+** and **[uv](https://docs.astral.sh/uv/)**. Snaffle is
 not on PyPI; install it from a clone.
 
 ```bash

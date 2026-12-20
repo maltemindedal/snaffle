@@ -16,7 +16,7 @@ free port and reports it before the first request.
 .agents/skills/verify-snaffle/scripts/verify.sh doctor
 ```
 
-Ready means the sync exited 0 and Python is at least 3.10.
+Ready means the sync exited 0 and Python meets the project minimum.
 
 ## Doctor
 

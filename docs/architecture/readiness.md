@@ -148,8 +148,8 @@ packages locally and in CI for verification and has no plans to publish them.
 
 - **Each pull request.** The [CI matrix](../../.github/workflows/ci.yml)
   uses the local gate's skip and resource checks. It tests the installed
-  wheel outside the checkout. Plan retirement of Python 3.10 under the
-  [upstream support schedule](https://devguide.python.org/versions/).
+  wheel outside the checkout. Snaffle dropped Python 3.10 after
+  [upstream security updates stopped](https://peps.python.org/pep-0619/).
 - **Scheduled checks.** The [compatibility workflow](../../.github/workflows/compatibility.yml)
   compares minimum and recent dependencies, audits the lockfile and runs
   platform smoke tests. Review upstream advisories as well. Keep ordinary

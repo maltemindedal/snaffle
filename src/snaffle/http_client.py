@@ -32,8 +32,7 @@ else:
         return method
 
 
-#: Lets `__enter__` return the type of a subclass. `typing.Self` needs Python 3.11
-#: and this package supports 3.10.
+#: Lets `__enter__` return the type of a subclass.
 _ClientT = TypeVar("_ClientT", bound="HTTPClient")
 
 
