@@ -74,6 +74,7 @@ top-level help followed by the numbered examples. None of these paths import
 | `-t`, `--timeout` | `TIMEOUT`, an integer | `30` | every method |
 | `-H`, `--header` | `HEADER`, repeatable | not set | every method |
 | `-v`, `--verbose` | none | off | every method |
+| `--no-redirects` | none | off | every method |
 | `--progress` | none | off | `GET` |
 | `-d`, `--data` | `DATA` | not set | `POST`, `PUT`, `PATCH` |
 
@@ -117,6 +118,23 @@ $ snaffle GET http://127.0.0.1:9/ -H nocolon
 Error: Invalid header format. Use 'Key: Value'.
 $ echo $?
 1
+```
+
+### `--no-redirects`
+
+Use this flag to inspect a redirect before deciding whether to send another
+request. Snaffle prints the redirect response, including its `Location`
+header if present. A redirect can exit successfully even if the server
+has not applied a write.
+
+The flag sets the same option as the [Python API](python-api.md#redirects-and-uploads).
+It leaves adapter retries in place. The client can still read the redirect
+body, so it puts no bound on response size.
+
+```pycon
+>>> args = create_parser().parse_args(["GET", "http://127.0.0.1/", "--no-redirects"])
+>>> _parse_request_kwargs(args)
+{'allow_redirects': False}
 ```
 
 ### `--progress`
@@ -217,10 +235,10 @@ Some of them surprise people who put credentials on the command line.
   made as the `.netrc` identity.
 - **Redirects.** A server can redirect the CLI to another host, including an
   internal address. A 307 or 308 can send the method and body again.
-  `requests` strips `Authorization` on a change of hostname, but a custom
-  header like `X-Api-Key` can reach the new host. It rebuilds cookies from the
-  cookie jar. Use the [Python API](python-api.md#retry-behaviour) if you need
-  to disable redirects.
+  Snaffle removes `X-Api-Key` if the scheme, host or effective port changes.
+  `requests` strips `Authorization` on a change of hostname and rebuilds
+  cookies from the cookie jar. Other custom headers can reach the new
+  host. Use [`--no-redirects`](#--no-redirects) to stop before the next hop.
 - **Terminal output.** A server chooses its headers, a plain-text body and the
   reason phrase in an error message, and an escape sequence in them can retitle
   your terminal window, clear or rewrite the screen, or write to the clipboard.
@@ -241,12 +259,12 @@ Some of them surprise people who put credentials on the command line.
   in your shell history and, while the command runs, in the process list.
 - **Verbose output.** `-v` prints the request's headers and JSON body and the
   response's headers to stdout, prefixed `[VERBOSE]`. The values of the
-  `Authorization`, `Proxy-Authorization` and `Cookie` request headers are
-  replaced by `<redacted>` (and so are the `auth`, `cookies` and `proxies`
-  arguments of the Python API), but nothing else is: the JSON body, `data`,
-  `params`, other headers, `X-Api-Key` among them, the URL and the response's
-  headers, `Set-Cookie` included, are shown as they are. Because it shares
-  stdout with the response, `snaffle GET URL -v > file` writes them to the file.
+  `Authorization`, `Proxy-Authorization`, `Cookie` and `X-Api-Key` request
+  headers are replaced by `<redacted>`. The same applies to the `auth`,
+  `cookies` and `proxies` arguments of the Python API. The JSON body, `data`,
+  `params`, other headers, the URL and response headers such as `Set-Cookie`
+  are still visible. A server may also echo a secret in its response.
+  `snaffle GET URL -v > file` saves both the response and verbose output.
   Edit the output before pasting it into an issue or a log.
   `HTTPClient(verbose=True)` behaves the same way.
 

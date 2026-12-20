@@ -121,10 +121,14 @@ retryable statuses. The default adapter disables retries for errors outside
 these categories because the method filter does not cover them.
 A read failure during body consumption comes after the adapter retry loop.
 
-Redirects happen in the session, above the adapter. A redirect can send a
-write to a second URL. The default adapter refuses to send a one-shot
-upload again. It checks the prepared body so form data, JSON and multipart
-uploads already encoded by the session keep their usual retry behaviour.
+Redirects happen in the session, above the adapter. The default session
+removes `X-Api-Key` on a change of origin. The CLI can opt out of redirects
+with `--no-redirects`. See [ADR 0005](decisions/0005-redirect-credentials.md).
+
+A redirect can send a write to a second URL. The default adapter refuses
+to send a one-shot upload again. It checks the prepared body so form data,
+JSON and multipart uploads already encoded by the session keep their usual
+retry behaviour.
 See [ADR 0001](decisions/0001-selective-retries-and-connection-pooling.md)
 and the [retry reference](../reference/python-api.md#retry-behaviour).
 

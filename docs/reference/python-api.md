@@ -44,7 +44,7 @@ The defaults are in the signature above.
 | --- | --- | --- |
 | `timeout` | `int` | Seconds to wait for a connection or between reads. Must be positive. The total request can take longer. |
 | `retries` | `int` | Attempt budget for each call to the default adapter, including the first attempt. Must be positive. Redirects start new calls. |
-| `verbose` | `bool` | Print the outgoing request, the response status and headers, and the underlying `requests` exception behind any failure, each prefixed `[VERBOSE]`. The values of `Authorization`, `Proxy-Authorization` and `Cookie` headers and of the `auth`, `cookies` and `proxies` arguments are shown as `<redacted>`; everything else, including `data`, `params` and the URL, is shown as given. |
+| `verbose` | `bool` | Print the outgoing request, the response status and headers, and the underlying `requests` exception behind any failure, each prefixed `[VERBOSE]`. Snaffle hides the values of the `Authorization`, `Proxy-Authorization`, `Cookie` and `X-Api-Key` request headers and the `auth`, `cookies` and `proxies` arguments. Other values, including `data`, `params` and the URL, remain visible. |
 | `show_progress` | `bool` | Stream `GET` responses and draw a `tqdm` bar once `Content-Length` reaches `MIN_SIZE_FOR_PROGRESS`. A caller who passes `stream=True` opts out; see [`make_request`](#make_request). |
 | `session` | `requests.Session \| None` | The session to send through. `None` builds the pooled, retrying session described above. A session passed here is used exactly as it arrives; see below. |
 
@@ -329,6 +329,12 @@ whether the server applied a write.
 A 307 or 308 can send a `POST` or `PATCH` body to another destination even
 with `retries=1`. Set `allow_redirects=False` to prevent that follow-up
 request. Check the returned status before treating the operation as complete.
+
+The default session strips `X-Api-Key` when a redirect changes the scheme,
+host or effective port. This includes a change from HTTP to HTTPS. Other
+custom headers can still travel with the request. A session you supply
+controls its own redirects. Snaffle redacts the key from verbose request
+logs with either kind of session.
 
 The default adapter permits replay of prepared bytes and files that
 `requests` can rewind to a recorded position. It stops before replaying
