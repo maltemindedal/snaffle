@@ -4,7 +4,7 @@
 
 Security fixes go into the latest release only; earlier versions do not get
 backports. Snaffle is not on PyPI, so updating means pulling `main` and running
-`uv sync` again.
+`uv sync --locked` again.
 
 | Version | Supported |
 | --- | --- |
