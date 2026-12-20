@@ -5,13 +5,9 @@
 
 ## Context
 
-`snaffle HELP` printed a static block of text and exited. It took 238 ms to do
-it, because importing the package imported `HTTPClient`, which imported
-`requests`, which costs well over 100 ms of interpreter start-up on its own.
-`tqdm` added roughly 15 ms more.
-
-Every invocation paid for the network stack, including the ones that never
-touched the network: `HELP`, `--help`, and any argument error.
+Importing the package loaded `HTTPClient`, which pulled in `requests` and
+`tqdm`. Even printing static examples with `snaffle HELP` or reporting an
+argument error paid that start-up cost.
 
 ## Decision
 
@@ -39,25 +35,9 @@ every `import snaffle`, where nothing needs it.
 
 ## Consequences
 
-CLI start-up for `snaffle HELP` fell from 238 ms to 80 ms.
-
-> **TODO(verify):** these figures come from the 1.1.0 changelog entry
-> (2026-07-23). No benchmark script is committed, so they cannot be reproduced
-> from the repository.
-
-The saving is fragile. Any new module-scope `import requests` anywhere on the
-import path silently undoes it, and nothing about the code makes that obvious.
-The tests and contributor guide guard against it.
-
-- `tests/test_cli.py::test_help_path_does_not_import_requests` spawns a
-  subprocess, runs `main(['HELP'])`, and fails if `requests` is in
-  `sys.modules` afterwards.
-- `tests/test_init.py::test_import_does_not_pull_in_requests` does the same for
-  a bare `import snaffle`, covering library users rather than the CLI.
-- `tests/test_cli.py::test_invalid_input_does_not_import_the_http_stack`
-  checks the same rule for input errors after argument parsing.
-- `CONTRIBUTING.md` states the convention: anything that would import
-  `requests` at module scope should be deferred.
+A module-level import anywhere on the help path can bring back the start-up
+cost. The [contributor guide](../../../CONTRIBUTING.md#project-layout)
+explains where to defer imports.
 
 Static analysis sees less. `__getattr__` returns `Any`, so `HTTPClient` and
 `__version__` are typed for consumers only via the `TYPE_CHECKING` block in
@@ -67,8 +47,28 @@ checkers. `cli.py` uses the same device to annotate `_emit_response` with
 `TYPE_CHECKING` import is not a violation of this ADR, because it never
 executes.
 
-Reading the code is marginally harder: four imports sit somewhere other than
-the top of their file, each with a comment saying why.
+Deferred imports are harder to find. A comment at each call site explains
+why the import belongs there.
+
+### Checking lazy imports
+
+The [1.1.0 changelog](../../../CHANGELOG.md#110---2026-07-23) records the
+original start-up timings. The repository has no script to reproduce them.
+Interpreter start-up and filesystem caches can also affect elapsed time.
+
+After [setup](../../../CONTRIBUTING.md#getting-set-up), run these checks
+from the repository root.
+
+```bash
+uv run --no-sync python -X dev -W error -m unittest -v \
+  tests.test_init.TestPublicAPI.test_import_does_not_pull_in_requests \
+  tests.test_cli.TestCLI.test_help_path_does_not_import_requests \
+  tests.test_cli.TestCLI.test_invalid_input_does_not_import_the_http_stack
+```
+
+Each probe runs in a fresh Python process so imports from other tests cannot
+affect the result. It checks `sys.modules` after importing `snaffle`, running
+`HELP` or rejecting invalid input. Both `requests` and `tqdm` must stay unloaded.
 
 ## Alternatives considered
 
