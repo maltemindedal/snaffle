@@ -101,6 +101,9 @@ COMMANDS: tuple[Command, ...] = (
 _DEFAULT_TIMEOUT = 30
 _PROGRESS_THRESHOLD_MIB = 5
 
+# CPython converts socket timeouts to signed 64-bit nanoseconds.
+_MAX_TIMEOUT_SECONDS = (2**63 - 1) // 1_000_000_000
+
 
 def _parse_headers(header_args: Sequence[str] | None) -> dict[str, str] | None:
     """Parses repeated header arguments into a dictionary."""
@@ -298,8 +301,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         int: ``0`` when the request succeeded or help was printed; ``1`` for an
-        invalid JSON body, a malformed ``-H`` header, an argument the client
-        rejects (such as ``-t 0``), or any ``HTTPClientError``.
+        invalid JSON body, a malformed ``-H`` header, an out-of-range timeout,
+        or any ``HTTPClientError``.
     """
     parser = create_parser()
     args = parser.parse_args(argv)
@@ -314,6 +317,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         kwargs = _parse_request_kwargs(args)
+        if args.timeout <= 0:
+            raise ValueError("timeout must be greater than 0")
+        if args.timeout > _MAX_TIMEOUT_SECONDS:
+            raise ValueError("timeout is too large")
 
         # Keep help and input parsing independent of the HTTP stack (ADR 0002).
         from snaffle.http_client import HTTPClient

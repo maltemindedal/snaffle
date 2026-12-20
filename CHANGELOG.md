@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The CLI now reports `Error: timeout is too large` and exits with status 1
+  when an integer timeout would overflow the socket timer. Previously it
+  printed a traceback. It checks the timeout before loading the HTTP client.
+
 - The default client raises `HTTPClientError` if a retry or redirect would
   resend a one-shot upload after reading it. A second `PUT` could previously
   replace the original data with an empty body and report success. You can

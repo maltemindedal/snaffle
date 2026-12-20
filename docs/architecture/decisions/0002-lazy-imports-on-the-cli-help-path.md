@@ -15,12 +15,11 @@ touched the network: `HELP`, `--help`, and any argument error.
 
 ## Decision
 
-Defer the import of the HTTP stack until a request is
-made. Three places:
+Defer the import of the HTTP stack until a request is made.
 
-**`cli.main` imports `HTTPClient` after the help branch returns.** The import
-sits below the `if not command or command == "HELP"` early return, so help
-paths and argparse errors never reach it.
+**`cli.main` imports `HTTPClient` after input validation.** Help and argparse
+errors return first. The CLI then parses JSON and headers and checks the
+timeout range before loading the client.
 
 **`snaffle/__init__.py` resolves `HTTPClient` through a module-level
 `__getattr__` (PEP 562).** `import snaffle` no longer imports `requests`;
@@ -48,13 +47,15 @@ CLI start-up for `snaffle HELP` fell from 238 ms to 80 ms.
 
 The saving is fragile. Any new module-scope `import requests` anywhere on the
 import path silently undoes it, and nothing about the code makes that obvious.
-Two things guard against it:
+The tests and contributor guide guard against it.
 
 - `tests/test_cli.py::test_help_path_does_not_import_requests` spawns a
   subprocess, runs `main(['HELP'])`, and fails if `requests` is in
   `sys.modules` afterwards.
 - `tests/test_init.py::test_import_does_not_pull_in_requests` does the same for
   a bare `import snaffle`, covering library users rather than the CLI.
+- `tests/test_cli.py::test_invalid_input_does_not_import_the_http_stack`
+  checks the same rule for input errors after argument parsing.
 - `CONTRIBUTING.md` states the convention: anything that would import
   `requests` at module scope should be deferred.
 
