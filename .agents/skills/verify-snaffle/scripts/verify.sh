@@ -53,7 +53,7 @@ doctor() {
   run sync uv sync --locked --group dev --extra speedups || { echo "  FAIL uv sync --locked (stale uv.lock?)"; return 1; }
   echo "  PASS synced as CI does (dev group, speedups extra)"
   local pv; pv="$(uv run --no-sync python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
-  if uv run --no-sync python -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then echo "  PASS python $pv >= 3.10"; else echo "  FAIL python $pv < 3.10"; return 1; fi
+  if uv run --no-sync python -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then echo "  PASS python $pv >= 3.11"; else echo "  FAIL python $pv < 3.11"; return 1; fi
 }
 
 run_suite() {

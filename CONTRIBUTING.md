@@ -53,9 +53,10 @@ Conventions:
 
 ## Getting set up
 
-Use a Python version in the [CI matrix](.github/workflows/ci.yml). If
-needed, set `UV_PYTHON` before syncing. Work on concurrent changes in
-separate worktrees with their own environments.
+Use Python 3.11 or a newer version in the [CI matrix](.github/workflows/ci.yml).
+If your environment still uses Python 3.10, set `UV_PYTHON=3.11` when you
+sync. Work on concurrent changes in separate worktrees with their own
+environments.
 
 ```bash
 uv sync --locked --group dev --extra speedups

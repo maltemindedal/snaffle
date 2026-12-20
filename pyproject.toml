@@ -10,10 +10,9 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Malte Mindedal" }]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -49,8 +48,7 @@ snaffle = ["py.typed"]
 dev = [
     "ruff>=0.16.8,<0.18",
     "ty>=0.0.75",
-    # Tests need `override` at runtime; the project floor is 3.10 and
-    # `typing.override` arrived in 3.12.
+    # Tests need `override` at runtime before Python 3.12.
     "typing-extensions>=4.6",
 ]
 
@@ -59,7 +57,7 @@ dev = [
 all = "error"
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 88
 src = ["src", "tests"]
 

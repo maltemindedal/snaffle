@@ -69,6 +69,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request to its destination. Check the status and `Location` before
   following it. This option leaves the retry policy unchanged.
 
+### Removed
+
+- Snaffle now requires Python 3.11 or newer. Python 3.10 no longer receives
+  [security updates](https://peps.python.org/pep-0619/). If your checkout
+  uses Python 3.10, run `uv sync --locked --python 3.11` to replace the
+  environment before running Snaffle.
+
 ## [3.1.0] - 2026-09-29
 
 ### Security
