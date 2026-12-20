@@ -5,7 +5,7 @@ This page records findings and proposed work. For current behaviour see the
 [CLI](../reference/cli.md) and [Python API](../reference/python-api.md).
 
 **Follow-up.** The [changelog](../../CHANGELOG.md#unreleased) records the
-transport update and upload safeguards since this review. The observations
+transport update, upload safeguards and CLI input fixes. The observations
 below describe the reviewed commit.
 
 ## Release decision
@@ -69,13 +69,11 @@ bound, account for redirects, retries, error bodies, decoding and rendering.
 
 ### CLI correctness
 
-The [JSON input example](../reference/cli.md#-d---data) explains why a
-literal null can disappear. Use this as a small change that exercises the
-whole request path. Start with a failing console-script test against a
-loopback server. Compare body bytes, content type, request count and exit
-status. Distinguish an omitted argument, empty input, malformed JSON,
-`null`, `false`, zero and an object. Preserve explicit content types.
-Update the example and changelog with the fix.
+The reviewed CLI dropped a literal JSON null. The
+[JSON input example](../reference/cli.md#-d---data) shows the fix.
+Use `TestJSONInput` in `tests/test_main.py` as a reference for CLI changes.
+It runs the installed command against a loopback server and compares body
+bytes, content types, request count and exit status.
 
 ## Proposed acceptance checks
 

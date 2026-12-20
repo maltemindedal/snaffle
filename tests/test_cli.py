@@ -229,6 +229,26 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn("Invalid JSON data", fake_stdout.getvalue())
 
+    @patch(MAKE_REQUEST)
+    def test_json_too_deep_to_parse_is_rejected(self, request: MagicMock) -> None:
+        """Pass the document in process because it exceeds OS argument limits."""
+        body = "[" * 100_000 + "]" * 100_000
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            code = main(["POST", "http://127.0.0.1:9/", "-d", body])
+        request.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertIn("nested too deeply", output.getvalue())
+
+    def test_json_can_exceed_the_recursion_limit_during_encoding(self) -> None:
+        """Encoding runs deeper in the call stack than the initial parse."""
+        with (
+            patch("requests.models.complexjson.dumps", side_effect=RecursionError),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            code = main(["POST", "http://127.0.0.1:9/", "-d", "[[]]"])
+        self.assertEqual(code, 1)
+        self.assertIn("nested too deeply", output.getvalue())
+
     def test_invalid_timeout_returns_one(self) -> None:
         """Test a timeout the client rejects returns a CLI error.
 
@@ -341,6 +361,30 @@ class TestCLI(unittest.TestCase):
             _PROGRESS_THRESHOLD_MIB * 1024 * 1024, HTTPClient.MIN_SIZE_FOR_PROGRESS
         )
         self.assertIn(f"larger than {_PROGRESS_THRESHOLD_MIB}MB", EXAMPLES)
+
+    def test_invalid_input_does_not_import_the_http_stack(self) -> None:
+        """Header and JSON parse errors need no client or progress bar."""
+        probe = (
+            "import sys; from snaffle.cli import main; "
+            "code = main(sys.argv[1:]); "
+            "sys.exit(code != 1 or 'requests' in sys.modules or 'tqdm' in sys.modules)"
+        )
+        for flag, value in (("-d", "{bad"), ("-H", "broken")):
+            with self.subTest(flag=flag):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        probe,
+                        "POST",
+                        "http://127.0.0.1:9/",
+                        flag,
+                        value,
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result)
 
     def test_help_path_does_not_import_requests(self) -> None:
         """Guard the start-up win: help must not drag in the HTTP stack."""

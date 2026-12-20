@@ -9,6 +9,7 @@ import sys
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -202,6 +203,87 @@ class _Stubborn:
 
     def flush(self) -> None:
         """Has nothing to flush."""
+
+
+class TestJSONInput(unittest.TestCase):
+    """Check the bytes a server receives from the installed console script."""
+
+    @override
+    def setUp(self) -> None:
+        """Record every write, including any made after a parse error."""
+        self.received: list[tuple[str, bytes, list[str]]] = []
+        received = self.received
+
+        class Handler(BaseHTTPRequestHandler):
+            @override
+            def log_message(self, format: str, *args: Any) -> None:
+                """Keep request logging out of the test output."""
+
+            def do_POST(self) -> None:
+                """Record the method, body and all content type headers."""
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                received.append(
+                    (self.command, body, self.headers.get_all("Content-Type", []))
+                )
+                self.send_response(204)
+                self.end_headers()
+
+            do_PUT = do_POST
+            do_PATCH = do_POST
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}/"
+
+    def _run(self, method: str, *args: str) -> subprocess.CompletedProcess[str]:
+        """Use the console script from the interpreter running the suite."""
+        script = Path(sys.executable).with_name(
+            "snaffle.exe" if os.name == "nt" else "snaffle"
+        )
+        return subprocess.run(
+            [str(script), method, self.url, *args],
+            env={**os.environ, "NETRC": os.devnull, "NO_PROXY": "127.0.0.1"},
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    def test_json_values_and_omitted_bodies(self) -> None:
+        """Only an omitted or empty argument should leave the body empty."""
+        json_type = ["application/json"]
+        for method, args, body, types in (
+            ("POST", (), b"", []),
+            ("POST", ("-d", ""), b"", []),
+            ("POST", ("-d", "null"), b"null", json_type),
+            ("PUT", ("--data", " null "), b"null", json_type),
+            (
+                "PATCH",
+                ("-d", "null", "-H", "content-type: application/merge-patch+json"),
+                b"null",
+                ["application/merge-patch+json"],
+            ),
+            ("POST", ("-d", '"null"'), b'"null"', json_type),
+            ("POST", ("-d", "false"), b"false", json_type),
+            ("POST", ("-d", "0"), b"0", json_type),
+            ("POST", ("-d", '{"x":1}'), b'{"x": 1}', json_type),
+        ):
+            with self.subTest(method=method, args=args):
+                self.received.clear()
+                result = self._run(method, *args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.received, [(method, body, types)])
+
+    def test_bad_json_never_sends_a_request(self) -> None:
+        """Invalid input should give a clean CLI error."""
+        for value in ("{bad", "   "):
+            with self.subTest(length=len(value)):
+                result = self._run("POST", "-d", value)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(self.received, [])
+                self.assertIn("Invalid JSON data", result.stdout)
+                self.assertEqual(result.stderr, "")
 
 
 class _Utf8Handler(BaseHTTPRequestHandler):

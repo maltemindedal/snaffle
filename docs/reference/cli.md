@@ -81,21 +81,20 @@ top-level help followed by the numbered examples. None of these paths import
 
 ### `-d`, `--data`
 
-The CLI parses the argument with `json.loads` and passes the result to
-`requests` as `json=`. For example, an object gets `Content-Type: application/json`
-unless you supply your own header.
+Omit `-d` or use `-d ''` to send no body. Use `-d null` to send the JSON
+value `null` or `-d '"null"'` to send the string. The CLI uses
+`Content-Type: application/json` unless you supply a content type.
 
-**Empty input and JSON null.** Both `-d ''` and `-d null` currently send no
-body. The CLI skips an empty argument. JSON `null` becomes Python `None`,
-which `requests` treats as an omitted JSON argument. To send a literal null,
-use the [Python API](../guides/using-as-a-library.md#send-bodies-the-cli-cannot).
+The CLI sends a literal null as bytes because `requests` treats `json=None`
+as an omitted body. You can inspect the prepared request without sending it.
 
 ```pycon
->>> import json
 >>> from requests import Request
->>> req = Request("POST", "http://127.0.0.1/", json=json.loads("null")).prepare()
->>> req.body is None
-True
+>>> from snaffle.cli import create_parser, _parse_request_kwargs
+>>> args = create_parser().parse_args(["POST", "http://127.0.0.1/", "-d", "null"])
+>>> req = Request(args.command, args.url, **_parse_request_kwargs(args)).prepare()
+>>> req.body, req.headers["Content-Type"]
+(b'null', 'application/json')
 ```
 
 ```console
