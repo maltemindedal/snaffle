@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.exceptions import LocationValueError, UnrewindableBodyError
+from urllib3.util import parse_url
 from urllib3.util.retry import Retry
 
 from snaffle._download import buffer_into, release, should_buffer
@@ -37,7 +38,9 @@ _ClientT = TypeVar("_ClientT", bound="HTTPClient")
 
 
 #: Request headers whose values `verbose` never prints.
-_SECRET_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+_SECRET_HEADERS = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "x-api-key"}
+)
 #: Keyword arguments whose values are credentials or carry them, such as the
 #: password in the URL of an authenticating proxy, and are never printed.
 _SECRET_KWARGS = ("auth", "cookies", "proxies")
@@ -72,6 +75,31 @@ def _redacted(kwargs: Mapping[str, Any]) -> dict[str, Any]:
             for key, value in headers.items()
         }
     return shown
+
+
+def _origin(url: str) -> tuple[str | None, str | None, int | None]:
+    """Return the scheme, normalized host and effective port for a request."""
+    parsed = parse_url(url)
+    port = parsed.port
+    if port is None and parsed.scheme is not None:
+        port = requests.utils.DEFAULT_PORTS.get(parsed.scheme)
+    return parsed.scheme, parsed.host, port
+
+
+class _DefaultSession(requests.Session):
+    """Keep the caller's API key at its original destination."""
+
+    @_override
+    def rebuild_auth(
+        self, prepared_request: requests.PreparedRequest, response: requests.Response
+    ) -> None:
+        """Remove the copied API key before sending a redirect to another origin."""
+        super().rebuild_auth(prepared_request, response)
+        if "X-Api-Key" in prepared_request.headers:
+            source = response.request.url
+            target = prepared_request.url
+            if source is None or target is None or _origin(source) != _origin(target):
+                del prepared_request.headers["X-Api-Key"]
 
 
 @runtime_checkable
@@ -193,7 +221,8 @@ class HTTPClient:
       idempotent methods only.
 
     Redirects are separate. A redirect can repeat a write. The default
-    adapter refuses to resend a one-shot upload once reading starts.
+    session removes ``X-Api-Key`` on a change of origin. Its adapter refuses
+    to resend a one-shot upload once reading starts.
 
     The backoff means a request that is going to fail takes longer to say so, in
     exchange for not hammering a server that is already struggling.
@@ -284,7 +313,7 @@ class HTTPClient:
             pool_connections=cls.POOL_SIZE,
             pool_maxsize=cls.POOL_SIZE,
         )
-        session = requests.Session()
+        session = _DefaultSession()
         session.mount("https://", adapter)
         session.mount("http://", adapter)
         return session

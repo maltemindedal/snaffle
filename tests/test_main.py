@@ -205,7 +205,130 @@ class _Stubborn:
         """Has nothing to flush."""
 
 
-class TestJSONInput(unittest.TestCase):
+def _run_cli(method: str, url: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """Use the console script from the interpreter running the suite."""
+    script = Path(sys.executable).with_name(
+        "snaffle.exe" if os.name == "nt" else "snaffle"
+    )
+    return subprocess.run(
+        [str(script), method, url, *args],
+        env={**os.environ, "NETRC": os.devnull, "NO_PROXY": "127.0.0.1"},
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+
+
+class _QuietHandler(BaseHTTPRequestHandler):
+    """Keep request logging out of console tests."""
+
+    @override
+    def log_message(self, format: str, *args: Any) -> None:
+        """Discard the server's access log."""
+
+
+class _ConsoleTestCase(unittest.TestCase):
+    """Run a local endpoint for the installed console script."""
+
+    def _listen(self, handler: type[BaseHTTPRequestHandler]) -> int:
+        """Keep a loopback server alive for the test and return its port."""
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+
+class TestRedirects(_ConsoleTestCase):
+    """Observe headers and attempts at two origins on distinct loopback ports."""
+
+    def test_api_key_stays_at_the_first_origin(self) -> None:
+        """A same-origin hop keeps the key. A cross-origin hop and retry lose it."""
+        visits: list[tuple[int, str, str | None, str | None, str | None]] = []
+
+        class Handler(_QuietHandler):
+            def do_GET(self) -> None:
+                """Redirect twice, then ask for one retry at the destination."""
+                visits.append(
+                    (
+                        self.connection.getsockname()[1],
+                        self.path,
+                        self.headers.get("X-Api-Key"),
+                        self.headers.get("Authorization"),
+                        self.headers.get("X-Trace"),
+                    )
+                )
+                if self.path == "/start":
+                    self.send_response(302)
+                    self.send_header("Location", "/next")
+                elif self.path == "/next":
+                    self.send_response(307)
+                    self.send_header("Location", f"http://127.0.0.1:{second}/end")
+                else:
+                    self.send_response(503 if len(visits) == 3 else 200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        first, second = self._listen(Handler), self._listen(Handler)
+        result = _run_cli(
+            "GET",
+            f"http://127.0.0.1:{first}/start",
+            "-v",
+            "-H",
+            "X-API-KEY: test-key",
+            "-H",
+            "Authorization: Bearer test-token",
+            "-H",
+            "X-Trace: trace",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            visits,
+            [
+                (first, "/start", "test-key", "Bearer test-token", "trace"),
+                (first, "/next", "test-key", "Bearer test-token", "trace"),
+                (second, "/end", None, None, "trace"),
+                (second, "/end", None, None, "trace"),
+            ],
+        )
+        self.assertNotIn("test-key", result.stdout + result.stderr)
+        self.assertNotIn("test-token", result.stdout + result.stderr)
+        self.assertIn("'X-API-KEY': '<redacted>'", result.stdout)
+        self.assertIn("Status Code: 200", result.stdout)
+
+    def test_no_redirects_stops_before_a_second_post(self) -> None:
+        """A 307 must not send the POST body to a second path."""
+        writes: list[tuple[str, bytes]] = []
+
+        class Handler(_QuietHandler):
+            def do_POST(self) -> None:
+                """Offer to send the same write again."""
+                writes.append(
+                    (self.path, self.rfile.read(int(self.headers["Content-Length"])))
+                )
+                if self.path == "/start":
+                    self.send_response(307)
+                    self.send_header("Location", "/next")
+                else:
+                    self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        port = self._listen(Handler)
+        result = _run_cli(
+            "POST",
+            f"http://127.0.0.1:{port}/start",
+            "-d",
+            "null",
+            "--no-redirects",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(writes, [("/start", b"null")])
+        self.assertIn("Status Code: 307", result.stdout)
+        self.assertIn("Location: /next", result.stdout)
+
+
+class TestJSONInput(_ConsoleTestCase):
     """Check the bytes a server receives from the installed console script."""
 
     @override
@@ -214,11 +337,7 @@ class TestJSONInput(unittest.TestCase):
         self.received: list[tuple[str, bytes, list[str]]] = []
         received = self.received
 
-        class Handler(BaseHTTPRequestHandler):
-            @override
-            def log_message(self, format: str, *args: Any) -> None:
-                """Keep request logging out of the test output."""
-
+        class Handler(_QuietHandler):
             def do_POST(self) -> None:
                 """Record the method, body and all content type headers."""
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
@@ -231,24 +350,7 @@ class TestJSONInput(unittest.TestCase):
             do_PUT = do_POST
             do_PATCH = do_POST
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        self.url = f"http://127.0.0.1:{server.server_port}/"
-
-    def _run(self, method: str, *args: str) -> subprocess.CompletedProcess[str]:
-        """Use the console script from the interpreter running the suite."""
-        script = Path(sys.executable).with_name(
-            "snaffle.exe" if os.name == "nt" else "snaffle"
-        )
-        return subprocess.run(
-            [str(script), method, self.url, *args],
-            env={**os.environ, "NETRC": os.devnull, "NO_PROXY": "127.0.0.1"},
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
+        self.url = f"http://127.0.0.1:{self._listen(Handler)}/"
 
     def test_json_values_and_omitted_bodies(self) -> None:
         """Only an omitted or empty argument should leave the body empty."""
@@ -271,7 +373,7 @@ class TestJSONInput(unittest.TestCase):
         ):
             with self.subTest(method=method, args=args):
                 self.received.clear()
-                result = self._run(method, *args)
+                result = _run_cli(method, self.url, *args)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.received, [(method, body, types)])
 
@@ -279,7 +381,7 @@ class TestJSONInput(unittest.TestCase):
         """Invalid input should give a clean CLI error."""
         for value in ("{bad", "   "):
             with self.subTest(length=len(value)):
-                result = self._run("POST", "-d", value)
+                result = _run_cli("POST", self.url, "-d", value)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(self.received, [])
                 self.assertIn("Invalid JSON data", result.stdout)

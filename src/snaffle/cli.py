@@ -31,6 +31,7 @@ class RequestKwargs(TypedDict, total=False):
     data: bytes
     json: Any
     headers: dict[str, str]
+    allow_redirects: bool
 
 
 EXAMPLES = textwrap.dedent(
@@ -68,6 +69,9 @@ EXAMPLES = textwrap.dedent(
 
           11. Show help message:
               snaffle HELP
+
+          12. Inspect a redirect without following it:
+              snaffle GET https://example.com/ --no-redirects
      """
 )
 
@@ -117,6 +121,9 @@ def _parse_headers(header_args: Sequence[str] | None) -> dict[str, str] | None:
 def _parse_request_kwargs(args: argparse.Namespace) -> RequestKwargs:
     """Builds keyword arguments for the HTTP client call."""
     kwargs: RequestKwargs = {}
+
+    if args.no_redirects:
+        kwargs["allow_redirects"] = False
 
     data = getattr(args, "data", None)
     if data:
@@ -219,6 +226,11 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
         "--verbose",
         action="store_true",
         help="Enable verbose logging for debugging.",
+    )
+    parser.add_argument(
+        "--no-redirects",
+        action="store_true",
+        help="Show the redirect response without sending a request to its destination.",
     )
 
 

@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the server had received it. A failure to establish a connection still
   permits another attempt.
 
+- Verbose request logs now hide `X-Api-Key`. The default client also drops
+  that header if a redirect changes the scheme, host or effective port.
+  If you sent the same key to another origin through a redirect, check the
+  destination and send a separate request. A session you provide keeps its
+  own redirect policy. Other custom headers and request bodies can still
+  reach a redirect destination.
+
 ### Fixed
 
 - The default client raises `HTTPClientError` if a retry or redirect would
@@ -36,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a JSON argument is too deeply nested to parse or encode, the CLI
   now prints an error and exits with status 1 without a traceback. Malformed
   JSON and header arguments fail before the HTTP client loads.
+
+### Added
+
+- Use `--no-redirects` to see the redirect response without sending a
+  request to its destination. Check the status and `Location` before
+  following it. This option leaves the retry policy unchanged.
 
 ## [3.1.0] - 2026-09-29
 

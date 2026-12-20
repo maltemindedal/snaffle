@@ -25,7 +25,8 @@ Check the environment you run Snaffle in if you use a separate installation.
 uv run --no-sync python -c "import urllib3; print(urllib3.__version__)"
 ```
 
-The CLI still buffers responses and follows redirects. Read the
+The CLI still buffers responses and follows redirects by default.
+Use `--no-redirects` to stop before the next request. Read the
 [security notes](docs/reference/cli.md#security-notes) before using it with
 untrusted destinations.
 

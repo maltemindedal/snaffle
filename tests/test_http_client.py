@@ -390,15 +390,21 @@ class TestVerboseOutput(unittest.TestCase):
         `str(b"Authorization")` is `"b'Authorization'"`, which no name in the
         list matches, so such a header used to be printed in full.
         """
-        headers = {b"Authorization": b"Bearer S3CR3T", b"COOKIE": b"sid=abc123"}
+        headers = {
+            b"Authorization": b"Bearer S3CR3T",
+            b"COOKIE": b"sid=abc123",
+            b"x-API-key": b"test-api-key",
+        }
         before = dict(headers)
 
         output, adapter = self._verbose_get(headers=headers)
 
         self.assertNotIn("S3CR3T", output)
         self.assertNotIn("abc123", output)
-        self.assertEqual(output.count("<redacted>"), 2)
+        self.assertNotIn("test-api-key", output)
+        self.assertEqual(output.count("<redacted>"), 3)
         sent = adapter.requests[0].headers
+        self.assertEqual(sent["X-Api-Key"], b"test-api-key")
         self.assertEqual(sent["Authorization"], b"Bearer S3CR3T")
         self.assertEqual(sent["Cookie"], b"sid=abc123")
         self.assertEqual(headers, before)
@@ -768,6 +774,49 @@ class TestRetryWithoutASocket(unittest.TestCase):
             client.get("http://never.invalid/thing")
 
         self.assertEqual(pool.attempts, 1)
+
+
+class TestRedirectCredentials(unittest.TestCase):
+    """Only the original scheme, host and effective port can keep the API key."""
+
+    def test_api_key_scope_on_redirect(self) -> None:
+        """Check redirect preparation without making any network requests."""
+        with HTTPClient() as client:
+            client.session.trust_env = False
+            previous = requests.Response()
+            previous.request = requests.Request(
+                "GET", "https://example.test/", headers={"x-api-key": "test-key"}
+            ).prepare()
+            for url, keep in (
+                ("https://EXAMPLE.test:443/other", True),
+                ("https://example.test:8443/", False),
+                ("https://other.test/", False),
+                ("http://example.test/", False),
+            ):
+                with self.subTest(url=url):
+                    target = previous.request.copy()
+                    target.url = url
+                    client.session.rebuild_auth(target, previous)
+                    self.assertEqual(
+                        target.headers.get("X-Api-Key"), "test-key" if keep else None
+                    )
+            self.assertEqual(previous.request.headers["X-Api-Key"], "test-key")
+
+    def test_an_upgrade_changes_the_origin_for_api_keys(self) -> None:
+        """Requests keeps Authorization on this upgrade. API keys stay scoped."""
+        with HTTPClient() as client:
+            client.session.trust_env = False
+            previous = requests.Response()
+            previous.request = requests.Request(
+                "GET",
+                "http://example.test/",
+                headers={"X-Api-Key": "test-key", "Authorization": "Bearer test-token"},
+            ).prepare()
+            target = previous.request.copy()
+            target.url = "https://example.test/"
+            client.session.rebuild_auth(target, previous)
+            self.assertNotIn("X-Api-Key", target.headers)
+            self.assertEqual(target.headers["Authorization"], "Bearer test-token")
 
 
 class _UploadHandler(_QuietHandler):

@@ -62,6 +62,11 @@ boundaries. Until a caller can enforce allowed destinations, avoid fetching
 arbitrary URLs from a privileged network. Use synthetic credentials in tests.
 Check both output streams and the headers received at each destination.
 
+**Follow-up.** The CLI now supports
+[`--no-redirects`](../reference/cli.md#--no-redirects). `TestRedirects`
+checks delivery and redaction across two loopback origins, including a
+retry at the second origin. The caller still chooses the first URL.
+
 A read timeout cannot enforce a deadline for the whole operation.
 [Limiting the final body](../guides/downloading-large-files.md#limit-how-much-you-read)
 also leaves earlier reads outside the limit. Before promising a resource

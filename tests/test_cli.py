@@ -349,6 +349,22 @@ class TestCLI(unittest.TestCase):
             {command.method for command in COMMANDS}, HTTPClient.ALLOWED_METHODS
         )
 
+    @patch(MAKE_REQUEST)
+    def test_no_redirects_applies_to_every_method(self, request: MagicMock) -> None:
+        """Forward the opt-out through the same keyword as the Python API."""
+        request.return_value = self._build_response(status_code=302, text="")
+        url = "http://127.0.0.1:9/"
+        for command in COMMANDS:
+            with (
+                self.subTest(method=command.method),
+                patch("sys.stdout", new=io.StringIO()),
+            ):
+                request.reset_mock()
+                self.assertEqual(main([command.method, url, "--no-redirects"]), 0)
+                request.assert_called_once_with(
+                    command.method, url, allow_redirects=False
+                )
+
     def test_the_default_timeout_is_the_clients(self) -> None:
         """Test a run without `-t` sends the timeout the client defaults to.
 
