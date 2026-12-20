@@ -13,31 +13,21 @@ backports. Snaffle is not on PyPI, so updating means pulling `main` and running
 
 ## Transport security
 
-The [December 2026 review](docs/architecture/readiness.md) found that the
-lockfile at `b505c9d` installs urllib3 2.8.0. That version is affected by
-[gzip decoding](https://github.com/urllib3/urllib3/security/advisories/GHSA-8qhf-47q9-4g2j)
-and [chunked response](https://github.com/urllib3/urllib3/security/advisories/GHSA-3964-798m-7ccq)
-denial of service issues. A successful locked sync can still install it.
+Run `uv sync --locked` after updating the clone. The runtime dependency
+floor also applies when installing the wheel. The
+[urllib3 security update](https://github.com/urllib3/urllib3/releases/tag/2.8.1)
+addresses repeated gzip data and failures reading chunked responses. Use
+a supported, patched Python interpreter too.
 
-Check the environment you run Snaffle in before contacting untrusted servers.
+Check the environment you run Snaffle in if you use a separate installation.
 
 ```bash
 uv run --no-sync python -c "import urllib3; print(urllib3.__version__)"
 ```
 
-Use [urllib3 2.8.1 or later](https://github.com/urllib3/urllib3/releases/tag/2.8.1)
-and a supported, patched Python interpreter. If the lock still selects an
-affected version, run the local package in a temporary environment from the
-repository root. Replace `--help` with the command you need.
-
-```bash
-uv run --no-project --with . --with 'urllib3>=2.8.1' snaffle --help
-```
-
-This resolves dependencies separately for that invocation. It leaves the
-lockfile and project environment alone. A plain `uv run` still uses the
-project environment. See also the
-[response size and redirect risks](docs/reference/cli.md#security-notes).
+The CLI still buffers responses and follows redirects. Read the
+[security notes](docs/reference/cli.md#security-notes) before using it with
+untrusted destinations.
 
 ## Reporting a vulnerability
 

@@ -149,10 +149,12 @@ for the effect of the method and the failure.
 
 ## One-shot uploads
 
-Prefer bytes for a small upload. An iterator that yields its data only once
-can be empty on a later attempt. A server can accept that empty upload and
-return success. If you have to use a one-shot body, disable both adapter
-retries and redirects on the default client.
+Prefer bytes for a small upload or a seekable binary file for a large one.
+Keep the contents stable until the call returns. If the body is an iterator
+or a reader that cannot rewind, the default client can send it once.
+It raises `HTTPClientError` if it needs to send the consumed stream again.
+
+To handle a redirect yourself and avoid adapter retries, turn both off.
 
 ```python
 from snaffle import HTTPClient

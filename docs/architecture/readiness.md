@@ -4,6 +4,10 @@ Reviewed on 2026-12-20 against [`b505c9d`](https://github.com/maltemindedal/snaf
 This page records findings and proposed work. For current behaviour see the
 [CLI](../reference/cli.md) and [Python API](../reference/python-api.md).
 
+**Follow-up.** The [changelog](../../CHANGELOG.md#unreleased) records the
+transport update and upload safeguards since this review. The observations
+below describe the reviewed commit.
+
 ## Release decision
 
 Continue development. Ship a transport security update first. Hold broader

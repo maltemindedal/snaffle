@@ -49,9 +49,7 @@ usage: snaffle [-h]
 
 Help checks the entry point without loading the HTTP client. Check the
 [transport security notice](../SECURITY.md#transport-security) before making
-requests. If the project environment contains an affected version, use
-the temporary invocation in that notice in place of `uv run snaffle`
-for each request below.
+requests. The commands below use `uv run` in the project environment.
 
 ## Step 4. Make your first request
 

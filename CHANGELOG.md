@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Snaffle now requires urllib3 2.8.1 or later. Earlier versions could repeat
+  data from a gzip response or exhaust memory while reading a chunked body.
+  The [upstream release](https://github.com/urllib3/urllib3/releases/tag/2.8.1)
+  also fixes issues with proxy headers and the optional brotlicffi decoder.
+  Run `uv sync --locked` in an updated clone to install the fix.
+
+- The default client stops on transport errors that urllib3 classifies as
+  `other`, including TLS errors. Retrying them could repeat a write after
+  the server had received it. A failure to establish a connection still
+  permits another attempt.
+
+### Fixed
+
+- The default client raises `HTTPClientError` if a retry or redirect would
+  resend a one-shot upload after reading it. A second `PUT` could previously
+  replace the original data with an empty body and report success. You can
+  still stream an iterator once. Use bytes or a seekable binary file when
+  the client needs to repeat an upload. A session you provide continues to
+  use its own adapters.
+
 ## [3.1.0] - 2026-09-29
 
 ### Security

@@ -44,10 +44,23 @@ A request that never reached the server cannot have been acted on twice.
 A read failure can come after the server acted. This is why the adapter
 does not retry a `POST` on that failure.
 
-**Clarification, 2026-12-20.** The table covers the named failures.
-Other transport errors can still trigger retries. The session also handles
-redirects outside the adapter. Both matter when sending a write. See
-[redirects and uploads](../../reference/python-api.md#redirects-and-uploads).
+**Update, 2026-12-20. Stop on ambiguous delivery.** The default adapter
+sets `other=0`. urllib3 can classify a TLS failure after transmission as
+`other`, outside the method filter. The client cannot infer from that
+failure whether the server acted.
+
+**Protect the prepared body.** A retry after a transient status sent an
+empty `PUT` when the first attempt exhausted an iterator. The server could
+accept that empty write. Check the body after the session has encoded JSON,
+forms and multipart files. Bytes can be sent again. Let the transport rewind
+files with a recorded starting position.
+
+For other streams the default adapter wraps the body without buffering it.
+urllib3 asks it to rewind before a retry. This is safe until reading starts.
+After that, fail the rewind. Redirects go through the session separately.
+If the session brings the same wrapper back to the adapter, stop before
+sending another request. A [borrowed session](0004-inject-the-session.md)
+retains its own policy.
 
 **Stop streaming `GET` by default.** Streaming is enabled only when a progress
 bar is being fed. A caller who passes `stream=True` explicitly takes
@@ -96,6 +109,10 @@ Measured improvements, on the commit that introduced this change:
 > treat the numbers as a historical record.
 
 ## Alternatives considered
+
+**Buffer every upload.** This would make iterators repeatable at the cost
+of holding an arbitrarily large body in memory. Refusing all iterators
+up front would also break single uploads that never need a retry.
 
 **Retry everything, as before.** Simple, and wrong for dead-end statuses. The
 `404` case alone tripled latency for a class of request that is common.
