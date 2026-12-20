@@ -26,7 +26,9 @@ both `http://` and `https://`.
 `total=retries - 1`, `backoff_factor=0.3`, `respect_retry_after_header=True`,
 and `raise_on_status=False`.
 
-**Restrict retryable statuses** to `{408, 425, 429, 500, 502, 503, 504}`.
+**Pass `HTTPClient.RETRY_STATUSES` as the adapter's status list.**
+The [retry reference](../../reference/python-api.md#retry-after-and-other-errors)
+covers urllib3's separate treatment of `Retry-After`.
 
 **Accept urllib3's method asymmetry rather than flattening it.** urllib3
 applies its idempotent-method filter to read errors and to retryable statuses,
@@ -35,16 +37,21 @@ but not to connection errors:
 | Failure | `GET`, `HEAD`, `PUT`, `DELETE`, `OPTIONS` | `POST`, `PATCH` |
 | --- | --- | --- | 
 | Connection never established | retried | **retried** |
-| Read failure after the request landed | retried | not retried |
+| Read failure waiting for response headers | retried | not retried |
 | Retryable status | retried | not retried |
 
-A request that never reached the server cannot have been acted on twice, so
-retrying it is safe for any method. Once the request is on the wire, a `POST`
-may already have been processed, so it is never replayed.
+A request that never reached the server cannot have been acted on twice.
+A read failure can come after the server acted. This is why the adapter
+does not retry a `POST` on that failure.
+
+**Clarification, 2026-12-20.** The table covers the named failures.
+Other transport errors can still trigger retries. The session also handles
+redirects outside the adapter. Both matter when sending a write. See
+[redirects and uploads](../../reference/python-api.md#redirects-and-uploads).
 
 **Stop streaming `GET` by default.** Streaming is enabled only when a progress
-bar is being fed. A caller who passes `stream=True` explicitly still gets an
-unconsumed response.
+bar is being fed. A caller who passes `stream=True` explicitly takes
+responsibility for reading or closing the response.
 
 **Raise `DOWNLOAD_CHUNK_SIZE` from 8 KiB to 64 KiB.**
 

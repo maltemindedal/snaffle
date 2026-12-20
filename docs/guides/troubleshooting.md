@@ -96,8 +96,9 @@ DNS failure, a refused connection, an unreachable host, or a timeout while the
 connection was still being established. A server that accepted the connection
 and then stopped answering can end here too, depending on the method; the
 [Python API reference](../reference/python-api.md#make_request) shows which.
-Check the URL, then run with `-v` to see exactly what was attempted and which
-`requests` exception was behind it.
+Check the URL. The `-v` output shows the arguments and final exception.
+It omits individual attempts and can include
+[secrets](../reference/cli.md#security-notes).
 
 A connection failure is retried for every method, including `POST`: a request
 that never reached the server cannot have been acted on twice.
@@ -115,10 +116,11 @@ the last response is reported rather than discarded. See the
 uv run snaffle GET https://slow.example.com -t 5
 ```
 
-Note that the timeout is per attempt. With several attempts and exponential
-backoff between them, a request against a server that keeps failing takes
-longer than the timeout alone. The CLI has no flag for the retry count; use the
-[Python API](../reference/python-api.md) with `retries=1` if you need one shot.
+The timeout applies to connecting and to waits between reads. A response
+that keeps arriving slowly can take much longer. Retry delays and redirects
+add time too. In Python you can
+[disable retries and redirects](using-as-a-library.md#one-shot-uploads)
+separately. Check the server's state before repeating a write.
 
 ## `--progress` shows no bar
 

@@ -47,8 +47,11 @@ usage: snaffle [-h]
 ...
 ```
 
-If that printed, Snaffle works. Every command from here on is prefixed with
-`uv run`, which runs it inside the environment you just created.
+Help checks the entry point without loading the HTTP client. Check the
+[transport security notice](../SECURITY.md#transport-security) before making
+requests. If the project environment contains an affected version, use
+the temporary invocation in that notice in place of `uv run snaffle`
+for each request below.
 
 ## Step 4. Make your first request
 
@@ -87,7 +90,7 @@ $ echo $?
 $ uv run snaffle Get --help
 usage: snaffle [-h]
 ...
-snaffle: error: argument command: invalid choice: 'Get' ...
+snaffle: error: argument command: invalid choice: 'Get'...
 $ echo $?
 2
 ```
@@ -102,8 +105,8 @@ uv run snaffle POST https://httpbin.org/post -d '{"key": "value"}'
 ```
 
 httpbin echoes what it received, so the response contains your body back under
-`"json"`. You did not need to set `Content-Type`. `-d` sends the body as JSON,
-and the header follows automatically.
+`"json"`. Snaffle sets `Content-Type` for this object. See the
+[CLI reference](reference/cli.md#-d---data) for empty input and JSON null.
 
 > On Windows `cmd.exe`, single quotes are not quoting characters. Use
 > PowerShell (where the example above works as written) or escape the inner
@@ -117,7 +120,9 @@ and the header follows automatically.
 uv run snaffle GET https://httpbin.org/headers -H "Authorization: Bearer token123"
 ```
 
-The response shows the header arriving at the server.
+Use only a dummy value here. The service can echo it in the response.
+See the [security notes](reference/cli.md#security-notes) before using a real
+credential.
 
 ## Step 7. See what is happening
 
@@ -135,13 +140,13 @@ Status Code: 200
 ...
 ```
 
-Use this when a request behaves unexpectedly. It shows
-what Snaffle sent.
+This shows the arguments Snaffle passed to the session. The session can add
+headers or change credentials. Individual retry attempts do not appear here.
 
 ## Step 8. Watch an error
 
-Snaffle treats a non-2xx status as an error. It prints a message instead of
-the body and exits with a failure code:
+Snaffle treats a final 4xx or 5xx status as an error. It prints a message
+in place of the body and exits with a failure code.
 
 ```bash
 uv run snaffle GET https://httpbin.org/status/404
@@ -151,9 +156,8 @@ uv run snaffle GET https://httpbin.org/status/404
 Error: HTTP error occurred: 404 Client Error: NOT FOUND for url: https://httpbin.org/status/404
 ```
 
-A `404` is not retried. Only connection failures and the transient statuses in
-`HTTPClient.RETRY_STATUSES` are. Retrying a `404` would only multiply the
-latency of an answer that will not change.
+A `404` ends the request. The [retry table](reference/python-api.md#retry-behaviour)
+shows which failures can lead to another attempt.
 
 ## Step 9. Use it from Python
 
@@ -176,10 +180,9 @@ https://httpbin.org/get
 `response` is an ordinary `requests.Response`, so everything you know about
 `requests` applies to it.
 
-The `with` block matters. A client owns a pooled connection, and the context
-manager releases it on exit. Keeping one client for a batch of requests is also
-what makes pooling useful. The second request to a host skips the TCP and
-TLS handshake entirely.
+The `with` block releases the client's connection pool on exit. Keep one
+client for a batch of requests. If the server keeps the connection open,
+a later request can skip the TCP and TLS handshake.
 
 ## Where to go next
 

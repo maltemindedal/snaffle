@@ -55,7 +55,7 @@ $ echo $?
 $ snaffle Get http://127.0.0.1:9/
 usage: snaffle [-h]
 ...
-snaffle: error: argument command: invalid choice: 'Get' ...
+snaffle: error: argument command: invalid choice: 'Get'...
 $ echo $?
 2
 ```
@@ -81,10 +81,22 @@ top-level help followed by the numbered examples. None of these paths import
 
 ### `-d`, `--data`
 
-A JSON document sent as the request body. The string is parsed with
-`json.loads` and handed to `requests` as `json=`, so the `Content-Type:
-application/json` header is set automatically; passing it explicitly with `-H`
-is harmless but redundant.
+The CLI parses the argument with `json.loads` and passes the result to
+`requests` as `json=`. For example, an object gets `Content-Type: application/json`
+unless you supply your own header.
+
+**Empty input and JSON null.** Both `-d ''` and `-d null` currently send no
+body. The CLI skips an empty argument. JSON `null` becomes Python `None`,
+which `requests` treats as an omitted JSON argument. To send a literal null,
+use the [Python API](../guides/using-as-a-library.md#send-bodies-the-cli-cannot).
+
+```pycon
+>>> import json
+>>> from requests import Request
+>>> req = Request("POST", "http://127.0.0.1/", json=json.loads("null")).prepare()
+>>> req.body is None
+True
+```
 
 ```console
 $ snaffle POST http://127.0.0.1:9/ -d '{bad'
@@ -129,6 +141,12 @@ $ echo $?
 2
 ```
 
+### `-t`, `--timeout`
+
+This sets the connection and read timeouts. A server that keeps sending data
+can take longer than this to finish. Redirects, retry attempts and backoff
+also add time. See [troubleshooting](../guides/troubleshooting.md#a-request-hangs-then-fails).
+
 ## Output format
 
 A successful request writes the status line, every response header, and the
@@ -168,11 +186,20 @@ Response Body:
 | `1` | The input or the request failed: Snaffle prints `Error: ...` and why. |
 | `2` | argparse rejected the command line and printed the usage. |
 
-The examples above show each code. A non-2xx status is an error:
-`raise_for_status()` runs before the response is printed, so the CLI exits `1`
-with `Error: HTTP error occurred: ...` rather than rendering the body. A
-response that cannot be printed because the reader closed the pipe early also
-exits `1`, and prints nothing to stderr.
+The client calls `raise_for_status()` on the final response. A 4xx or 5xx
+status produces `Error: HTTP error occurred: ...` and exit `1`. A final
+`304 Not Modified` passes that check. If a reader closes the pipe early,
+the CLI exits `1` without printing a traceback.
+
+```pycon
+>>> from requests import Response
+>>> response = Response()
+>>> response.status_code = 304
+>>> response.raise_for_status()
+```
+
+Exit `0` alone cannot confirm a write. If you interrupt a request, check
+the result at the server before sending it again.
 
 `snaffle.cli.main` returns `0` and `1`, which is where the mapping is decided;
 `snaffle.__main__.run` passes that return value to `sys.exit`. The closed pipe
@@ -189,11 +216,12 @@ Some of them surprise people who put credentials on the command line.
   and credentials from `~/.netrc`. A `~/.netrc` entry for the host replaces an
   `Authorization` header passed with `-H`, without a message, so the request is
   made as the `.netrc` identity.
-- **Redirects.** Redirects are followed, to any `http` or `https` address,
-  including internal ones. When a redirect leaves the origin, `requests` drops
-  the `Authorization` header but forwards every other `-H` header, such as
-  `X-Api-Key`, to the new origin. A `Cookie` header passed with `-H` is dropped
-  on any redirect.
+- **Redirects.** A server can redirect the CLI to another host, including an
+  internal address. A 307 or 308 can send the method and body again.
+  `requests` strips `Authorization` on a change of hostname, but a custom
+  header like `X-Api-Key` can reach the new host. It rebuilds cookies from the
+  cookie jar. Use the [Python API](python-api.md#retry-behaviour) if you need
+  to disable redirects.
 - **Terminal output.** A server chooses its headers, a plain-text body and the
   reason phrase in an error message, and an escape sequence in them can retitle
   your terminal window, clear or rewrite the screen, or write to the clipboard.
@@ -208,7 +236,7 @@ Some of them surprise people who put credentials on the command line.
 - **Response size.** Nothing limits how large a response can be, and a small
   compressed one can decode to hundreds of megabytes. A server you do not trust
   can use that to exhaust your memory. There is no option for it on the command
-  line; the Python API can cap what it reads, see
+  line. A Python caller can limit how much of the final body it keeps. See
   [Limit how much you read](../guides/downloading-large-files.md#limit-how-much-you-read).
 - **Secrets on the command line.** Values passed with `-H` and `-d` are visible
   in your shell history and, while the command runs, in the process list.

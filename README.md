@@ -11,8 +11,7 @@ Snaffle makes one-off HTTP requests from a terminal readable: send a request,
 get the status, headers, and a pretty-printed body. The same client is
 importable, so a script that outgrows the command line does not have to change
 tools. It supports <!-- generated: methods -->GET, POST, PUT, PATCH, DELETE, HEAD, and OPTIONS<!-- end -->, pools
-connections across requests, and retries only the failures that are worth
-retrying.
+connections across requests, and retries selected failures.
 
 ```bash
 snaffle GET https://httpbin.org/get
@@ -30,13 +29,16 @@ uv sync --group dev
 uv run snaffle HELP
 ```
 
-That last command prints the commands and some worked examples. If you see it,
-Snaffle works.
+That last command checks the installation and shows worked examples. It
+doesn't load the HTTP client. Check the
+[transport security notice](SECURITY.md#transport-security) before sending
+requests to untrusted servers.
 
-Then make a request:
+For a first request from the clone, use the temporary environment described
+in the notice.
 
 ```bash
-uv run snaffle GET https://httpbin.org/get
+uv run --no-project --with . --with 'urllib3>=2.8.1' snaffle GET https://httpbin.org/get
 ```
 
 ```
@@ -57,8 +59,10 @@ Full walkthrough: [Getting started](docs/getting-started.md).
 
 ## Usage
 
-`-H` repeats for multiple headers; `-d` takes a JSON body and sets
-`Content-Type` for you.
+`-H` repeats for multiple headers. [`-d`](docs/reference/cli.md#-d---data)
+sends a JSON body, with an exception for JSON null.
+Use a dummy token with an echo service. Read the
+[security notes](docs/reference/cli.md#security-notes) before using credentials.
 
 ```bash
 snaffle POST https://httpbin.org/post \
@@ -82,8 +86,9 @@ with HTTPClient(timeout=10) as client:
 ```
 
 `response` is a `requests.Response`. Use the client as a context manager because
-it owns a connection pool. Every request after the first to a given host reuses
-the open connection.
+it owns a connection pool. Later requests can reuse an open connection.
+Before sending an upload, read about
+[retries and redirects](docs/guides/using-as-a-library.md#one-shot-uploads).
 
 ## Documentation
 
