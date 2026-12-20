@@ -147,9 +147,10 @@ still reads the redirect response.
   uses the local gate's skip and resource checks. It tests the installed
   wheel outside the checkout. Plan retirement of Python 3.10 under the
   [upstream support schedule](https://devguide.python.org/versions/).
-- **Scheduled checks.** Compare minimum and recent compatible dependencies,
-  review advisories and run platform smoke tests. Keep ordinary development
-  on the lockfile with loopback fixtures.
+- **Scheduled checks.** The [compatibility workflow](../../.github/workflows/compatibility.yml)
+  compares minimum and recent dependencies, audits the lockfile and runs
+  platform smoke tests. Review upstream advisories as well. Keep ordinary
+  development on the lockfile with loopback fixtures.
 - **Before release.** Verify the final wheel and
   [run the packaged tests](../../CONTRIBUTING.md#testing-a-source-archive)
   from the unpacked source archive. Keep the

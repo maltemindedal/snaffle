@@ -34,6 +34,15 @@ and reasons in `unittest.stderr`. If `TestSpeedupsExtra` skips, the gate fails
 even when unittest prints `OK`. Run `verify.sh doctor` to restore the extra.
 Other skips leave a successful run marked `PASS with SKIP`.
 
+## Scheduled checks
+
+The [compatibility workflow](../../../../.github/workflows/compatibility.yml)
+keeps changing dependencies and the advisory service out of the PR gate.
+`verify.sh lowest-direct` and `verify.sh highest` use the same test, skip and
+resource checks as the locked suite. Inspect `unittest.stdout` for installed
+versions and `unittest.stderr` for resolution errors and test results. These
+runs do not produce a release record.
+
 ## Gotchas
 
-- Only the `.venv` interpreter runs locally; CI covers the other Python versions.
+- The locked gate uses `.venv`. The CI matrix covers the supported Python versions.

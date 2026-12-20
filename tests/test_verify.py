@@ -25,7 +25,7 @@ class TestBuildEvidence(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "the verifier runs in Bash")
     def test_build_steps_preserve_an_existing_distribution(self) -> None:
         """A reused evidence path must fail before touching old files or logs."""
-        for step in ("test", "all", "ci"):
+        for step in ("test", "all", "ci", "lowest-direct", "highest"):
             with self.subTest(step=step), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 dist = root / "dist"
