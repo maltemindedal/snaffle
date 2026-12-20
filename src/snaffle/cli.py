@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 class RequestKwargs(TypedDict, total=False):
     """Typed keyword arguments passed to the HTTP client."""
 
+    data: bytes
     json: Any
     headers: dict[str, str]
 
@@ -119,10 +120,17 @@ def _parse_request_kwargs(args: argparse.Namespace) -> RequestKwargs:
 
     data = getattr(args, "data", None)
     if data:
-        kwargs["json"] = json.loads(data)
+        value = json.loads(data)
+        if value is None:
+            # Requests treats json=None as an omitted body.
+            kwargs["data"] = b"null"
+        else:
+            kwargs["json"] = value
 
-    headers = _parse_headers(getattr(args, "header", None))
-    if headers is not None:
+    headers = _parse_headers(getattr(args, "header", None)) or {}
+    if "data" in kwargs and not any(name.lower() == "content-type" for name in headers):
+        headers["Content-Type"] = "application/json"
+    if headers:
         kwargs["headers"] = headers
 
     return kwargs
@@ -292,11 +300,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(EXAMPLES)
         return 0
 
-    # Deferred so the help paths above never import the HTTP stack.
-    from snaffle.http_client import HTTPClient
-
     try:
         kwargs = _parse_request_kwargs(args)
+
+        # Keep help and input parsing independent of the HTTP stack (ADR 0002).
+        from snaffle.http_client import HTTPClient
 
         with HTTPClient(
             timeout=args.timeout,
@@ -309,6 +317,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Error: Invalid JSON data")
         print("Make sure your JSON data is properly formatted.")
         print('Example: \'{"key": "value"}\'')
+        return 1
+    except RecursionError:
+        # A document can fit the parser's stack but exceed the encoder's.
+        if not getattr(args, "data", None):
+            raise
+        print("Error: Data nested too deeply")
         return 1
     except (ValueError, HTTPClientError) as error:
         # json.JSONDecodeError is a ValueError, so it must be caught above this.

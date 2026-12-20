@@ -29,6 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the client needs to repeat an upload. A session you provide continues to
   use its own adapters.
 
+- `-d null` now sends the JSON value `null` and keeps any content type you
+  supply. Previously the CLI omitted the body. Omit `-d` or use `-d ''` if
+  you want an empty body.
+
+- When a JSON argument is too deeply nested to parse or encode, the CLI
+  now prints an error and exits with status 1 without a traceback. Malformed
+  JSON and header arguments fail before the HTTP client loads.
+
 ## [3.1.0] - 2026-09-29
 
 ### Security

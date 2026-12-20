@@ -59,7 +59,7 @@ Full walkthrough: [Getting started](docs/getting-started.md).
 ## Usage
 
 `-H` repeats for multiple headers. [`-d`](docs/reference/cli.md#-d---data)
-sends a JSON body, with an exception for JSON null.
+sends a JSON body, including a literal `null`.
 Use a dummy token with an echo service. Read the
 [security notes](docs/reference/cli.md#security-notes) before using credentials.
 
