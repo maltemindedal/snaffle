@@ -72,6 +72,11 @@ A read timeout cannot enforce a deadline for the whole operation.
 also leaves earlier reads outside the limit. Before promising a resource
 bound, account for redirects, retries, error bodies, decoding and rendering.
 
+**Follow-up.** For RES-002 and RES-003, `TestProgressAgainstRealServer`
+keeps the response alive and checks the socket after an interrupt or a
+failed verbose write. `TestBufferInto` and `TestRelease` check that a second
+failure during cleanup preserves the original read error or HTTP status.
+
 ### CLI correctness
 
 The reviewed CLI dropped a literal JSON null. The

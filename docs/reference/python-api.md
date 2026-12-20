@@ -149,11 +149,13 @@ client with that `timeout`.
 
 When progress tracking is active it drains the body into `response._content` and
 marks it consumed, so `.text` and `.json()` serve the buffer rather than
-re-reading a drained socket.
+re-reading a drained socket. If you interrupt the download, Snaffle closes
+the response, discards the partial buffer and propagates `KeyboardInterrupt`.
 
 Passing `stream=True` opts out of Snaffle's buffering and bar. Consume the
 response or close it. On a status error, the caller still owns the stream
 on the original exception's `response`, available through `__cause__`.
+If verbose output fails before either handoff, Snaffle closes the stream.
 Redirect processing can read bodies before the caller gets control.
 To show progress while streaming, drive `tqdm` from your own loop. See
 [Download large files](../guides/downloading-large-files.md#combine-your-own-progress-bar-with-streaming).

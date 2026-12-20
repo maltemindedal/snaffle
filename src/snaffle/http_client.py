@@ -18,7 +18,7 @@ from urllib3.exceptions import LocationValueError, UnrewindableBodyError
 from urllib3.util import parse_url
 from urllib3.util.retry import Retry
 
-from snaffle._download import buffer_into, release, should_buffer
+from snaffle._download import buffer_into, close_on_failure, release, should_buffer
 from snaffle._terminal import for_stdout
 from snaffle.exceptions import HTTPClientError, HTTPConnectionError, ResponseError
 
@@ -382,11 +382,8 @@ class HTTPClient:
         normalized_method = self._validate_method(method)
         verbose = self.verbose
 
-        # Whether the body is worth streaming and draining ourselves is
-        # `_download`'s decision, including the opt-out for a caller who passed
-        # `stream=True` and will read the body themselves. All this method does
-        # is switch the transport into streaming mode when the answer is yes,
-        # then hand the response back to `_download` once the status is known.
+        # Ask for an unread body when we need to feed the progress bar.
+        # An explicit stream belongs to the caller once we hand it over.
         buffer_body = should_buffer(normalized_method, self.show_progress, kwargs)
         if buffer_body:
             kwargs["stream"] = True
@@ -408,24 +405,27 @@ class HTTPClient:
                     release(response)
                 raise
 
-            if verbose:
-                print(
-                    f"[VERBOSE] Received response with status {response.status_code} and headers {response.headers}"
-                )
+            # Until return, even an explicit stream has no caller to close it.
+            with close_on_failure(response):
+                if verbose:
+                    print(
+                        f"[VERBOSE] Received response with status {response.status_code} and headers {response.headers}"
+                    )
 
-            if buffer_body:
-                buffer_into(
-                    response,
-                    chunk_size=self.DOWNLOAD_CHUNK_SIZE,
-                    min_size=self.MIN_SIZE_FOR_PROGRESS,
-                    desc=f"Downloading {url}",
-                )
+                if buffer_body:
+                    buffer_into(
+                        response,
+                        chunk_size=self.DOWNLOAD_CHUNK_SIZE,
+                        min_size=self.MIN_SIZE_FOR_PROGRESS,
+                        desc=f"Downloading {url}",
+                    )
 
             return response
 
         except requests.exceptions.HTTPError as e:
             if verbose:
-                print(for_stdout(f"[VERBOSE] HTTPError: {e}"))
+                with close_on_failure(e.response):
+                    print(for_stdout(f"[VERBOSE] HTTPError: {e}"))
             raise ResponseError(f"HTTP error occurred: {e!s}") from e
         except (
             requests.exceptions.ConnectionError,

@@ -1044,8 +1044,9 @@ class TestRetryAgainstRealServer(_LocalServerTestCase):
             client.get(f"{self.base_url}/missing", stream=True)
 
         response = cast(Any, caught.exception.__cause__).response
-        self.assertFalse(response._content_consumed, "the client did not read it")
-        response.close()
+        with response:
+            self.assertFalse(response._content_consumed, "the client did not read it")
+            self.assertEqual(response.content, b"{}")
 
 
 #: Over `MIN_SIZE_FOR_PROGRESS` on purpose, so the progress path is fully live.
@@ -1057,7 +1058,7 @@ class _LargeBodyHandler(_QuietHandler):
 
     def do_GET(self) -> None:
         """Answers with the large body."""
-        self.send_body(200, LARGE_BODY)
+        self.send_body(404 if self.path == "/missing" else 200, LARGE_BODY)
 
 
 class TestProgressAgainstRealServer(_LocalServerTestCase):
@@ -1069,6 +1070,45 @@ class TestProgressAgainstRealServer(_LocalServerTestCase):
     """
 
     handler = _LargeBodyHandler
+
+    def _remember(self, response: requests.Response, **_kwargs: Any) -> None:
+        """Keep the response alive so garbage collection cannot hide a leak."""
+        self.response = response
+        self.addCleanup(response.close)
+
+    def test_interrupted_download_closes_the_socket_before_the_client_exits(
+        self,
+    ) -> None:
+        """Ctrl+C during setup or an update releases the unread response."""
+        with HTTPClient(show_progress=True) as client:
+            for stage in ("start", "update"):
+                with self.subTest(stage=stage), patch("tqdm.tqdm") as bar:
+                    if stage == "start":
+                        bar.side_effect = KeyboardInterrupt
+                    else:
+                        bar.return_value.update.side_effect = KeyboardInterrupt
+                    with self.assertRaises(KeyboardInterrupt):
+                        client.get(self.base_url, hooks={"response": self._remember})
+                    if stage == "update":
+                        bar.return_value.close.assert_called_once()
+                    self.assertTrue(self.response.raw.closed)
+
+    def test_a_failed_verbose_write_closes_an_undelivered_stream(self) -> None:
+        """The caller cannot close a stream if the response never reaches them."""
+        with HTTPClient(verbose=True) as client:
+            for path, status in (("/", 200), ("/missing", 404)):
+                with self.subTest(path=path):
+                    with (
+                        patch("builtins.print", side_effect=[None, BrokenPipeError]),
+                        self.assertRaises(BrokenPipeError),
+                    ):
+                        client.get(
+                            self.base_url + path,
+                            stream=True,
+                            hooks={"response": self._remember},
+                        )
+                    self.assertEqual(self.response.status_code, status)
+                    self.assertTrue(self.response.raw.closed)
 
     def test_explicit_stream_leaves_the_body_unread(self) -> None:
         """Test show_progress no longer drains a response asked to stream.
