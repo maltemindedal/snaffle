@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own redirect policy. Other custom headers and request bodies can still
   reach a redirect destination.
 
+- The CLI checks each `-H` name and value before sending a request. It now
+  rejects malformed headers without printing their contents, even with
+  `--verbose`. Previously an invalid name could reach the server and an
+  error message could include a rejected credential.
+
 ### Fixed
 
 - The source archive now includes the helpers, documentation and lockfile

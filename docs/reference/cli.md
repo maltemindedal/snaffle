@@ -111,11 +111,18 @@ the [Python API](python-api.md).
 
 ### `-H`, `--header`
 
-Repeat it to send several headers. A value without a `:` is refused:
+Repeat the flag to send several headers. Each name must be an
+[HTTP token](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.2).
+The CLI accepts empty values and keeps colons inside a value. Use one
+line per header. Values must fit the transport's Latin-1 encoding.
 
 ```console
 $ snaffle GET http://127.0.0.1:9/ -H nocolon
 Error: Invalid header format. Use 'Key: Value'.
+$ echo $?
+1
+$ snaffle GET http://127.0.0.1:9/ -H 'Bad Name: value' -v
+Error: Invalid header name.
 $ echo $?
 1
 ```

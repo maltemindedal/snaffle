@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import re
 import sys
 import textwrap
 from collections.abc import Sequence
@@ -116,7 +117,14 @@ def _parse_headers(header_args: Sequence[str] | None) -> dict[str, str] | None:
             raise ValueError("Invalid header format. Use 'Key: Value'.")
 
         key, value = item.split(":", 1)
-        headers[key.strip()] = value.strip()
+        key = key.strip(" \t")
+        # RFC 9110 sections 5.1, 5.5 and 5.6.2. Check before trimming the
+        # value so a trailing newline cannot disappear. Never echo the input.
+        if not re.fullmatch(r"[a-zA-Z0-9!#$%&'*+.^_`|~-]+", key):
+            raise ValueError("Invalid header name.")
+        if not re.fullmatch(r"[\t\x20-\x7e\x80-\xff]*", value):
+            raise ValueError("Invalid header value.")
+        headers[key] = value.strip()
 
     return headers or None
 

@@ -20,6 +20,7 @@ from snaffle.cli import (
     COMMANDS,
     EXAMPLES,
     _indent_exceeds,
+    _parse_headers,
     create_parser,
     main,
 )
@@ -223,6 +224,35 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn("Invalid header format", fake_stdout.getvalue())
 
+    def test_header_names_and_values_keep_valid_characters(self) -> None:
+        """Token punctuation, empty values and colons inside values are valid."""
+        name = "X-!#$%&'*+.^_`|~09"
+        self.assertEqual(
+            _parse_headers([f" {name}\t: café\t: value ", "X-Empty:"]),
+            {name: "café\t: value", "X-Empty": ""},
+        )
+
+    def test_malformed_headers_are_rejected_before_trimming_or_overwriting(
+        self,
+    ) -> None:
+        """A later header must not hide an invalid earlier argument."""
+        for header in (
+            ": empty name",
+            "Bad Name: space",
+            "Bad/Name: separator",
+            "Café: non-ASCII name",
+            "X-Test\r: malformed",
+            "X-Test: trailing newline\n",
+            "X-Test: a\x00b",
+            "X-Test: a\x7fb",
+            "X-Test: \u2192",
+        ):
+            with (
+                self.subTest(header=header),
+                self.assertRaisesRegex(ValueError, "Invalid header"),
+            ):
+                _parse_headers([header, "X-Test: valid"])
+
     def test_invalid_json_value_returns_one(self) -> None:
         """Test invalid JSON data returns a CLI error."""
         fake_stdout = io.StringIO()
@@ -400,6 +430,8 @@ class TestCLI(unittest.TestCase):
         for flag, value in (
             ("-d", "{bad"),
             ("-H", "broken"),
+            ("-H", "Bad Name: value"),
+            ("-H", "Authorization: test\nvalue"),
             ("-t", "0"),
             ("-t", "-1"),
             ("--timeout", "9223372037"),

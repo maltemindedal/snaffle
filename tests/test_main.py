@@ -328,6 +328,38 @@ class TestRedirects(_ConsoleTestCase):
         self.assertIn("Location: /next", result.stdout)
 
 
+class TestHeaderInput(_ConsoleTestCase):
+    """Check that the installed CLI rejects bad headers before a write."""
+
+    def test_invalid_headers_never_send_or_echo_the_value(self) -> None:
+        """Even verbose mode must keep the rejected value out of diagnostics."""
+        visits: list[tuple[str | None, str | None]] = []
+
+        class Handler(_QuietHandler):
+            def do_POST(self) -> None:
+                """Record the headers of every write."""
+                visits.append(
+                    (self.headers.get("X-Trace"), self.headers.get("X-Empty"))
+                )
+                self.send_response(204)
+                self.end_headers()
+
+        url = f"http://127.0.0.1:{self._listen(Handler)}/"
+        for header in ("Bad Name: test-secret", "Authorization: test-secret\nmore"):
+            with self.subTest(header=header):
+                visits.clear()
+                result = _run_cli("POST", url, "-v", "-H", header)
+                self.assertEqual(visits, [])
+                self.assertNotIn("test-secret", result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Invalid header", result.stdout)
+                self.assertEqual(result.stderr, "")
+
+        result = _run_cli("POST", url, "-H", "X-Trace: a:b", "-H", "X-Empty:")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(visits, [("a:b", "")])
+
+
 class TestJSONInput(_ConsoleTestCase):
     """Check the bytes a server receives from the installed console script."""
 

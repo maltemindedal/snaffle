@@ -61,10 +61,11 @@ echo '{"key": "value"}' | uv run python -m json.tool
 
 ## `Error: Invalid header format. Use 'Key: Value'.`
 
-Every `-H` value needs a colon. `-H "Authorization"` fails; `-H "Authorization:
-Bearer token"` works. Whitespace around the colon is stripped, and only the
-first colon splits, so `-H "Referer: https://example.com"` keeps the URL
-intact.
+Each `-H` argument needs a name and a colon. Check for spaces inside the
+name and for line breaks in pasted values. Spaces and tabs around the
+colon are fine. Only the first colon splits the
+[header](../reference/cli.md#-h---header), so
+`-H "Referer: https://example.com"` keeps the URL intact.
 
 Repeat the flag for multiple headers rather than comma-joining them:
 
