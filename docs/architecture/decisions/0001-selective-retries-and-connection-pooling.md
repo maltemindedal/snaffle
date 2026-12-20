@@ -8,8 +8,8 @@
 The original client created a `requests` session per request and retried every
 failure three times in a hand-written loop. Two consequences followed.
 
-Every request paid a fresh TCP and TLS handshake, even when hitting the same
-host repeatedly. Two hundred requests opened two hundred connections.
+Each request opened a new TCP connection, even when calling the same host
+repeatedly. HTTPS also required a new TLS handshake.
 
 And every failure was retried regardless of whether retrying could help. A
 `404` cost three round trips to arrive at the same answer it would have given
@@ -78,10 +78,8 @@ holds sockets open until garbage collection. This is the one breaking change in
 the decision, and it was released as a minor version because the previous
 behaviour was still correct, only wasteful.
 
-Retries now cost latency they did not before: exponential backoff adds roughly
-half a second across the default three attempts for a request destined to fail.
-That delay prevents repeated requests from hammering a server that is already
-struggling.
+Backoff can make a failing request take longer. Spacing out attempts reduces
+the load on a server that is already struggling.
 
 Retries became untestable through the obvious mock. They happen inside the
 adapter, below `Session.request`, so patching `requests.Session.request` cannot
@@ -95,20 +93,24 @@ to the constructor. It supersedes this mitigation, though not the decision above
 
 `--progress` downloads hold a larger working set, from the bigger chunk size.
 
-Measured improvements, on the commit that introduced this change:
+### Checking connection reuse and retries
 
-| Scenario | Before | After |
-| --- | --- | --- |
-| Repeat HTTPS request to the same host | 24.5 ms | 6.2 ms |
-| 100 sequential local GETs (per request) | 1.47 ms | 0.57 ms |
-| TCP connections opened per 200 requests | 200 | 1 |
-| Request returning a 404 | 4.78 ms | 0.60 ms |
+The [1.1.0 changelog](../../../CHANGELOG.md#110---2026-07-23) records the
+original timings. The repository has no script to reproduce them. Network
+latency and server keep-alive settings affect how much time pooling saves.
 
-> **TODO(verify):** these figures come from the 1.1.0 changelog entry
-> (2026-07-23), measured against `https://example.com` as a median of six
-> requests and against a local server. No benchmark script is committed, so
-> they cannot be reproduced from the repository. Either commit the harness or
-> treat the numbers as a historical record.
+After [setup](../../../CONTRIBUTING.md#getting-set-up), run the loopback tests
+from the repository root.
+
+```bash
+uv run --no-sync python -X dev -W error -m unittest -v \
+  tests.test_http_client.TestRetryAgainstRealServer
+```
+
+The server records each request and the peer address and port. The tests
+check that repeated calls share a connection when the server keeps it open.
+They also count requests to check that a 404 stops after the first attempt
+and that a 503 triggers a retry for GET but not POST.
 
 ## Alternatives considered
 
@@ -116,8 +118,8 @@ Measured improvements, on the commit that introduced this change:
 of holding an arbitrarily large body in memory. Refusing all iterators
 up front would also break single uploads that never need a retry.
 
-**Retry everything, as before.** Simple, and wrong for dead-end statuses. The
-`404` case alone tripled latency for a class of request that is common.
+**Retry everything, as before.** The client would repeat a request after
+a `404` even when the resource was missing.
 
 **Retry nothing.** Would have removed the backoff latency but given up on
 transient failures, which are exactly the case where a retry pays.
