@@ -24,6 +24,11 @@ and both CLI help commands outside the checkout with only the wheel and
 locked runtime dependencies installed. Inspect `wheel.stderr` and
 `wheel.stdout` if this fails.
 
+Before the temporary environment closes, [record.py](../scripts/record.py)
+writes `build.json` beside `dist/`. It records the current commit, local tags
+on that commit, whether Git sees changes, Python and uv versions, the packages
+installed for the wheel checks and the SHA-256 digest of each distribution.
+
 [The local runner](../../../../tests/_verify.py) reports skipped test names
 and reasons in `unittest.stderr`. If `TestSpeedupsExtra` skips, the gate fails
 even when unittest prints `OK`. Run `verify.sh doctor` to restore the extra.

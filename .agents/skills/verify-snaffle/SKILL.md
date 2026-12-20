@@ -52,6 +52,12 @@ Every step leaves `<name>.cmd`, `.stdout`, `.stderr` and `.exit` under
 `dist/`. Use a fresh `VERIFY_ARTIFACTS` directory per run. Quote the
 `RESULT:` line, the `Ran N tests` line and any `SKIP` lines.
 
+The build steps (`test`, `all` and `ci`) stop before opening logs if
+`dist/` or `build.json` already exists. Keep the old directory and choose a
+fresh one. After the wheel checks, `build.json` identifies both artifacts
+and the environment that tested the wheel. The CLI drive can still fail.
+Check the final `RESULT:` line too.
+
 The wheel check installs the built package with locked runtime dependencies.
 It takes the public API tests and executable examples from the source archive
 and compares them with the checkout before running them. See `wheel.stderr`

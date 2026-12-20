@@ -1,6 +1,8 @@
-"""Check the local gate's skip reporting and loopback CLI drive."""
+"""Check build evidence, skip reporting and the loopback CLI drive."""
 
+import hashlib
 import io
+import json
 import os
 import socket
 import subprocess
@@ -8,12 +10,81 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
+from importlib.metadata import version
 from pathlib import Path
 
 from tests._isolation import setUpModule  # noqa: F401
 from tests._verify import report_skips
 
 VERIFY = Path(".agents/skills/verify-snaffle/scripts/verify.sh")
+
+
+class TestBuildEvidence(unittest.TestCase):
+    """Keep earlier builds intact and identify the files under test."""
+
+    @unittest.skipIf(sys.platform == "win32", "the verifier runs in Bash")
+    def test_build_steps_preserve_an_existing_distribution(self) -> None:
+        """A reused evidence path must fail before touching old files or logs."""
+        for step in ("test", "all", "ci"):
+            with self.subTest(step=step), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                dist = root / "dist"
+                dist.mkdir()
+                previous = dist / "previous.whl"
+                previous.write_bytes(b"keep")
+                log = root / "sync.stdout"
+                log.write_bytes(b"previous run")
+                uv = root / "uv"
+                uv.write_text("#!/bin/sh\nexit 1\n", encoding="ascii")
+                uv.chmod(0o700)
+                result = subprocess.run(
+                    [VERIFY, step],
+                    env=dict(
+                        os.environ,
+                        VERIFY_ARTIFACTS=directory,
+                        PATH=directory + os.pathsep + os.environ["PATH"],
+                    ),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertTrue(previous.exists())
+                self.assertEqual(previous.read_bytes(), b"keep")
+                self.assertEqual(log.read_bytes(), b"previous run")
+                self.assertIn("VERIFY_ARTIFACTS", result.stdout)
+
+    def test_build_record_identifies_both_files_and_the_environment(self) -> None:
+        """Record the exact artifacts and installed versions without local paths."""
+        with tempfile.TemporaryDirectory() as directory:
+            dist = Path(directory) / "dist"
+            dist.mkdir()
+            wheel = dist / "example.whl"
+            source = dist / "example.tar.gz"
+            wheel.write_bytes(b"wheel")
+            source.write_bytes(b"source")
+            subprocess.run(
+                [sys.executable, "-I", VERIFY.with_name("record.py"), wheel, source],
+                check=True,
+            )
+            text = (dist.parent / "build.json").read_text(encoding="utf-8")
+            record = json.loads(text)
+            self.assertNotIn(directory, text)
+            self.assertEqual(
+                record["commit"],
+                subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], text=True
+                ).strip(),
+            )
+            self.assertEqual(record["packages"]["requests"], version("requests"))
+            self.assertEqual(record["packages"]["snaffle"], version("snaffle"))
+            self.assertEqual(
+                record["sha256"],
+                {
+                    wheel.name: hashlib.sha256(b"wheel").hexdigest(),
+                    source.name: hashlib.sha256(b"source").hexdigest(),
+                },
+            )
 
 
 @unittest.skipIf(sys.platform == "win32", "the verifier runs in Bash")
