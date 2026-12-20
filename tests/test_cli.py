@@ -255,17 +255,24 @@ class TestCLI(unittest.TestCase):
         self.assertIn("nested too deeply", output.getvalue())
 
     def test_invalid_timeout_returns_one(self) -> None:
-        """Test a timeout the client rejects returns a CLI error.
-
-        `-t 0` passes argparse because it is a valid int, then is refused by
-        `HTTPClient.__init__` with a plain ValueError.
-        """
+        """A non-positive integer is a CLI input error after argument parsing."""
         fake_stdout = io.StringIO()
         with patch("sys.stdout", new=fake_stdout):
-            exit_code = main(["GET", "https://api.example.com", "-t", "0"])
+            exit_code = main(["GET", "http://127.0.0.1:9/", "-t", "0"])
 
         self.assertEqual(exit_code, 1)
         self.assertIn("Error: timeout must be greater than 0", fake_stdout.getvalue())
+
+    @patch(MAKE_REQUEST)
+    def test_largest_whole_second_socket_timeout_is_accepted(
+        self, request: MagicMock
+    ) -> None:
+        """The last whole second before the socket timeout overflows is valid."""
+        request.return_value = self._build_response(text="")
+        with patch("sys.stdout", new=io.StringIO()):
+            code = main(["GET", "http://127.0.0.1:9/", "-t", "9223372036"])
+        self.assertEqual(code, 0)
+        request.assert_called_once()
 
     @patch(MAKE_REQUEST, side_effect=HTTPClientError("Connection error occurred"))
     def test_client_error_returns_one(self, _: MagicMock) -> None:
@@ -384,14 +391,20 @@ class TestCLI(unittest.TestCase):
         self.assertIn(f"larger than {_PROGRESS_THRESHOLD_MIB}MB", EXAMPLES)
 
     def test_invalid_input_does_not_import_the_http_stack(self) -> None:
-        """Header and JSON parse errors need no client or progress bar."""
+        """Header, JSON and timeout errors need no client or progress bar."""
         probe = (
             "import sys; from snaffle.cli import main; "
             "code = main(sys.argv[1:]); "
             "sys.exit(code != 1 or 'requests' in sys.modules or 'tqdm' in sys.modules)"
         )
-        for flag, value in (("-d", "{bad"), ("-H", "broken")):
-            with self.subTest(flag=flag):
+        for flag, value in (
+            ("-d", "{bad"),
+            ("-H", "broken"),
+            ("-t", "0"),
+            ("-t", "-1"),
+            ("--timeout", "9223372037"),
+        ):
+            with self.subTest(flag=flag, value=value):
                 result = subprocess.run(
                     [
                         sys.executable,

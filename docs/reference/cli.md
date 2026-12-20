@@ -160,9 +160,20 @@ $ echo $?
 
 ### `-t`, `--timeout`
 
-This sets the connection and read timeouts. A server that keeps sending data
-can take longer than this to finish. Redirects, retry attempts and backoff
-also add time. See [troubleshooting](../guides/troubleshooting.md#a-request-hangs-then-fails).
+Use a positive whole number of seconds for the connection and read timeouts.
+The CLI rejects values that overflow the socket timeout before sending a
+request.
+
+```console
+$ snaffle GET http://127.0.0.1:9/ -t 10000000000
+Error: timeout is too large
+$ echo $?
+1
+```
+
+A server that keeps sending data can take longer than the timeout to finish.
+Redirects, retry attempts and backoff also add time. See
+[troubleshooting](../guides/troubleshooting.md#a-request-hangs-then-fails).
 
 ## Output format
 

@@ -387,6 +387,14 @@ class TestJSONInput(_ConsoleTestCase):
                 self.assertIn("Invalid JSON data", result.stdout)
                 self.assertEqual(result.stderr, "")
 
+    def test_oversized_timeout_never_sends_a_request(self) -> None:
+        """A large integer must not produce a traceback or start a write."""
+        result = _run_cli("POST", self.url, "-d", "null", "-t", "9223372037")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.received, [])
+        self.assertEqual(result.stdout, "Error: timeout is too large\n")
+        self.assertEqual(result.stderr, "")
+
 
 class _Utf8Handler(BaseHTTPRequestHandler):
     """Serves a UTF-8 text body that no ASCII stdout can represent."""
