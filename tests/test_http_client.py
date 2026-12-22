@@ -6,6 +6,7 @@ import contextlib
 import gzip
 import importlib.util
 import io
+import mmap
 import random
 import socket
 import socketserver
@@ -1211,6 +1212,20 @@ class TestUploadReplay(_LocalServerTestCase):
                         requests.exceptions.UnrewindableBodyError,
                     )
                     self.assertEqual(self.uploads, [(path, b"hello")])
+
+    def test_a_redirect_cannot_replay_a_memory_map(self) -> None:
+        """An `mmap` can seek, but requests records no position to rewind it to."""
+        with mmap.mmap(-1, 5) as data:
+            data[:] = b"hello"
+            with (
+                HTTPClient(retries=1, timeout=1) as client,
+                self.assertRaises(HTTPClientError) as caught,
+            ):
+                client.post(self.base_url + "/307", data=data)
+        self.assertIsInstance(
+            caught.exception.__cause__, requests.exceptions.UnrewindableBodyError
+        )
+        self.assertEqual(self.uploads, [("/307", b"hello")])
 
     def test_a_reader_without_tell_cannot_be_replayed_after_a_lost_reply(self) -> None:
         """The server can read the entire upload before the connection breaks."""
