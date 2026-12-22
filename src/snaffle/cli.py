@@ -16,7 +16,7 @@ import re
 import sys
 import textwrap
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, TypedDict
 
 from snaffle._terminal import for_stdout
 from snaffle.exceptions import HTTPClientError
@@ -30,7 +30,6 @@ class RequestKwargs(TypedDict, total=False):
     """Typed keyword arguments passed to the HTTP client."""
 
     data: bytes
-    json: Any
     headers: dict[str, str]
     allow_redirects: bool
 
@@ -129,6 +128,27 @@ def _parse_headers(header_args: Sequence[str] | None) -> dict[str, str] | None:
     return headers or None
 
 
+def _reject_constant(name: str) -> NoReturn:
+    """Rejects `NaN` and the infinities, which Python reads but JSON lacks."""
+    raise json.JSONDecodeError("Not a JSON value", name, 0)
+
+
+def _json_body(text: str) -> bytes:
+    """Checks that `text` is JSON and returns it unchanged as UTF-8.
+
+    Encoding a parsed copy would rewrite numbers and drop repeated keys.
+    """
+    try:
+        body = text.encode("utf-8")
+    except UnicodeEncodeError:
+        # Python decodes an invalid byte in an argument to a lone surrogate.
+        # The original error quotes the input.
+        raise ValueError("JSON data is not valid UTF-8.") from None
+    # Numbers stay text, so one that Python cannot hold is still valid.
+    json.loads(text, parse_int=str, parse_float=str, parse_constant=_reject_constant)
+    return body
+
+
 def _parse_request_kwargs(args: argparse.Namespace) -> RequestKwargs:
     """Builds keyword arguments for the HTTP client call."""
     kwargs: RequestKwargs = {}
@@ -138,12 +158,7 @@ def _parse_request_kwargs(args: argparse.Namespace) -> RequestKwargs:
 
     data = getattr(args, "data", None)
     if data:
-        value = json.loads(data)
-        if value is None:
-            # Requests treats json=None as an omitted body.
-            kwargs["data"] = b"null"
-        else:
-            kwargs["json"] = value
+        kwargs["data"] = _json_body(data)
 
     headers = _parse_headers(getattr(args, "header", None)) or {}
     if "data" in kwargs and not any(name.lower() == "content-type" for name in headers):
@@ -346,7 +361,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print('Example: \'{"key": "value"}\'')
         return 1
     except RecursionError:
-        # A document can fit the parser's stack but exceed the encoder's.
+        # The JSON argument can exhaust the parser. Without one, this is a bug.
         if not getattr(args, "data", None):
             raise
         print("Error: Data nested too deeply")

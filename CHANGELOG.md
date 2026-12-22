@@ -100,9 +100,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   supply. Previously the CLI omitted the body. Omit `-d` or use `-d ''` if
   you want an empty body.
 
-- When a JSON argument is too deeply nested to parse or encode, the CLI
-  now prints an error and exits with status 1 without a traceback. Malformed
-  JSON and header arguments fail before the HTTP client loads.
+- `-d` now sends your JSON text unchanged, as UTF-8. Previously the CLI parsed
+  it and encoded the result, so `1.10` arrived as `1.1`, a repeated key was
+  dropped and `é` became `\u00e9`. Whitespace is now sent too. A number that
+  Python cannot represent, such as `1e400`, is no longer rejected. `NaN` and
+  `Infinity` are now reported as invalid JSON. Data that is not valid UTF-8 is
+  rejected before a request. Previously the CLI sent it in an altered form.
+  With `-v`, the request line shows the body as `'data': b'...'` instead of
+  `'json': {...}`, with the `Content-Type` header the CLI adds.
+
+- When a JSON argument is too deeply nested to parse, the CLI now prints an
+  error and exits with status 1 without a traceback. Malformed JSON and header
+  arguments fail before the HTTP client loads.
 
 - Snaffle now closes the response if you interrupt a progress download or
   verbose output fails before you receive the stream. It discards the partial

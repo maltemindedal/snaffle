@@ -391,7 +391,7 @@ class TestJSONInput(_ConsoleTestCase):
             ("POST", (), b"", []),
             ("POST", ("-d", ""), b"", []),
             ("POST", ("-d", "null"), b"null", json_type),
-            ("PUT", ("--data", " null "), b"null", json_type),
+            ("PUT", ("--data", " null "), b" null ", json_type),
             (
                 "PATCH",
                 ("-d", "null", "-H", "content-type: application/merge-patch+json"),
@@ -401,7 +401,7 @@ class TestJSONInput(_ConsoleTestCase):
             ("POST", ("-d", '"null"'), b'"null"', json_type),
             ("POST", ("-d", "false"), b"false", json_type),
             ("POST", ("-d", "0"), b"0", json_type),
-            ("POST", ("-d", '{"x":1}'), b'{"x": 1}', json_type),
+            ("POST", ("-d", '{"x":1}'), b'{"x":1}', json_type),
         ):
             with self.subTest(method=method, args=args):
                 self.received.clear()
@@ -409,10 +409,44 @@ class TestJSONInput(_ConsoleTestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.received, [(method, body, types)])
 
+    def test_json_text_arrives_as_typed(self) -> None:
+        """Parsing and encoding the text again would change each of these."""
+        for text in (
+            '{"price": 1.10}',
+            "[1E5,-0,1e2,0.1000000000000000055]",
+            '{"a":1,"a":2}',
+            '{"a":"\u00e9\u2192\U0001f600"}',
+            r'["\/", "\u00e9", "\ud800"]',
+            ' {\r\n\t"a" :1 }\n',
+            # Valid JSON that Python cannot hold as a number.
+            '{"a": 1e400}',
+            "9" * 4301,
+        ):
+            with self.subTest(text=text[:40]):
+                self.received.clear()
+                result = _run_cli("POST", self.url, "-d", text)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(
+                    self.received, [("POST", text.encode(), ["application/json"])]
+                )
+
+    def test_data_that_is_not_utf_8_never_sends_a_request(self) -> None:
+        """Python hands each undecodable byte to the CLI as a lone surrogate."""
+        for value in ('{"key": "test-secret\udcff"}', '{"key": "test-secret"}\udcff'):
+            with self.subTest(value=ascii(value)):
+                self.received.clear()
+                result = _run_cli("POST", self.url, "-v", "-d", value)
+                self.assertEqual(self.received, [])
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(
+                    result.stdout, "Error: JSON data is not valid UTF-8.\n"
+                )
+                self.assertEqual(result.stderr, "")
+
     def test_bad_json_never_sends_a_request(self) -> None:
         """Invalid input should give a clean CLI error."""
-        for value in ("{bad", "   "):
-            with self.subTest(length=len(value)):
+        for value in ("{bad", "   ", "NaN", '{"a": Infinity}', "[-Infinity]"):
+            with self.subTest(value=value):
                 result = _run_cli("POST", self.url, "-d", value)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(self.received, [])

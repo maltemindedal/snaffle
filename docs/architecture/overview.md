@@ -67,10 +67,10 @@ sequenceDiagram
     M->>C: main()
     C->>C: create_parser().parse_args()
     Note over C: HELP and error paths return here,<br/>without importing requests
-    C->>C: json.loads(data), parse -H headers
+    C->>C: check data with json.loads, parse -H headers
     C->>H: with HTTPClient(timeout, verbose, show_progress)
     H->>S: build session, mount retrying adapter
-    C->>H: client.make_request("POST", url, json=...)
+    C->>H: client.make_request("POST", url, data=..., headers=...)
     H->>H: validate method against ALLOWED_METHODS
     H->>S: request(...)
     S-->>H: Response (after any retries)

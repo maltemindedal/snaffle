@@ -86,16 +86,20 @@ Omit `-d` or use `-d ''` to send no body. Use `-d null` to send the JSON
 value `null` or `-d '"null"'` to send the string. The CLI uses
 `Content-Type: application/json` unless you supply a content type.
 
-The CLI sends a literal null as bytes because `requests` treats `json=None`
-as an omitted body. You can inspect the prepared request without sending it.
+The CLI checks that the text is JSON and sends it unchanged, encoded as UTF-8.
+Number formats, repeated keys and whitespace reach the server as you typed them.
+`NaN` and `Infinity` are not JSON, so they are rejected. So is text that is not
+valid UTF-8. You can inspect the prepared request without sending it.
 
 ```pycon
 >>> from requests import Request
 >>> from snaffle.cli import create_parser, _parse_request_kwargs
->>> args = create_parser().parse_args(["POST", "http://127.0.0.1/", "-d", "null"])
->>> req = Request(args.command, args.url, **_parse_request_kwargs(args)).prepare()
->>> req.body, req.headers["Content-Type"]
-(b'null', 'application/json')
+>>> for text in ("null", '{"price": 1.10}'):
+...     args = create_parser().parse_args(["POST", "http://127.0.0.1/", "-d", text])
+...     req = Request(args.command, args.url, **_parse_request_kwargs(args)).prepare()
+...     print(req.body, req.headers["Content-Type"])
+b'null' application/json
+b'{"price": 1.10}' application/json
 ```
 
 ```console
