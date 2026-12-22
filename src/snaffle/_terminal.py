@@ -3,7 +3,8 @@
 Headers, a plain-text body and the reason phrase in an error message are all
 chosen by the server. Written raw to a terminal, an escape sequence in them can
 retitle the window, clear or rewrite what is on screen, or write to the
-clipboard. `for_stdout` shows such characters instead of obeying them.
+clipboard. `for_stdout` shows such characters instead of obeying them. The
+verbose request line goes through it too, because its URL can come from anywhere.
 
 It changes nothing when stdout is not a terminal, so piped and redirected output
 is exactly what it was before this module existed.

@@ -86,16 +86,20 @@ Omit `-d` or use `-d ''` to send no body. Use `-d null` to send the JSON
 value `null` or `-d '"null"'` to send the string. The CLI uses
 `Content-Type: application/json` unless you supply a content type.
 
-The CLI sends a literal null as bytes because `requests` treats `json=None`
-as an omitted body. You can inspect the prepared request without sending it.
+The CLI checks that the text is JSON and sends it unchanged, encoded as UTF-8.
+Number formats, repeated keys and whitespace reach the server as you typed them.
+`NaN` and `Infinity` are not JSON, so they are rejected. So is text that is not
+valid UTF-8. You can inspect the prepared request without sending it.
 
 ```pycon
 >>> from requests import Request
 >>> from snaffle.cli import create_parser, _parse_request_kwargs
->>> args = create_parser().parse_args(["POST", "http://127.0.0.1/", "-d", "null"])
->>> req = Request(args.command, args.url, **_parse_request_kwargs(args)).prepare()
->>> req.body, req.headers["Content-Type"]
-(b'null', 'application/json')
+>>> for text in ("null", '{"price": 1.10}'):
+...     args = create_parser().parse_args(["POST", "http://127.0.0.1/", "-d", text])
+...     req = Request(args.command, args.url, **_parse_request_kwargs(args)).prepare()
+...     print(req.body, req.headers["Content-Type"])
+b'null' application/json
+b'{"price": 1.10}' application/json
 ```
 
 ```console
@@ -263,11 +267,12 @@ Some of them surprise people who put credentials on the command line.
   When stdout is a terminal, control characters in them (C0 and C1 controls and
   DEL, and a carriage return that does not start a CRLF) are shown as `\xNN`
   instead of being obeyed; tab, newline and CRLF are kept. This applies to the
-  response, to the `Error:` line and to the exception lines of `-v`. When stdout
-  is not a terminal, a pipe or a file, nothing is escaped and the output is what
-  it always was. That is the response as decoded and written in the encoding of
-  stdout, not the server's own bytes: a body that is JSON is re-serialized, which
-  already escapes control characters, and a Latin-1 body is written as UTF-8.
+  response, to the `Error:` line and to the request and exception lines of `-v`.
+  When stdout is not a terminal, a pipe or a file, nothing is escaped and the
+  output is what it always was. That is the response as decoded and written in
+  the encoding of stdout, not the server's own bytes: a body that is JSON is
+  re-serialized, which already escapes control characters, and a Latin-1 body is
+  written as UTF-8.
 - **Response size.** Nothing limits how large a response can be, and a small
   compressed one can decode to hundreds of megabytes. A server you do not trust
   can use that to exhaust your memory. There is no option for it on the command
@@ -275,13 +280,23 @@ Some of them surprise people who put credentials on the command line.
   [Limit how much you read](../guides/downloading-large-files.md#limit-how-much-you-read).
 - **Secrets on the command line.** Values passed with `-H` and `-d` are visible
   in your shell history and, while the command runs, in the process list.
+- **Credentials in a URL.** The user name and password in
+  `https://user:password@host/` are sent to the server. Snaffle leaves them out
+  of the request line of `-v`, its error messages and the progress label. It
+  does the same for a redirect target or proxy in an error message. The path and
+  query string are always shown, so a token there is visible. Percent-encode a
+  `/`, `?`, `#` or `@` in a password. A raw `/`, `?` or `#` ends the host part,
+  so what follows can count as the path and be shown. For example,
+  `http://user:80/word@host/` is a request to a host named `user`. A usage error
+  from argparse repeats the argument as you typed it.
 - **Verbose output.** `-v` prints the request's headers and JSON body and the
   response's headers to stdout, prefixed `[VERBOSE]`. The values of the
   `Authorization`, `Proxy-Authorization`, `Cookie` and `X-Api-Key` request
   headers are replaced by `<redacted>`. The same applies to the `auth`,
   `cookies` and `proxies` arguments of the Python API. The JSON body, `data`,
-  `params`, other headers, the URL and response headers such as `Set-Cookie`
-  are still visible. A server may also echo a secret in its response.
+  `params`, other headers, the rest of the URL and response headers such as
+  `Set-Cookie` and `Location` are still visible. A server may also echo a secret
+  in its response.
   `snaffle GET URL -v > file` saves both the response and verbose output.
   Edit the output before pasting it into an issue or a log.
   `HTTPClient(verbose=True)` behaves the same way.

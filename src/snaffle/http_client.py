@@ -7,6 +7,7 @@ of paying for a fresh handshake each time.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator, Mapping
 from io import DEFAULT_BUFFER_SIZE
 from types import TracebackType
@@ -14,7 +15,8 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.exceptions import LocationValueError, UnrewindableBodyError
+from urllib3.exceptions import HTTPError
+from urllib3.response import BaseHTTPResponse
 from urllib3.util import parse_url
 from urllib3.util.retry import Retry
 
@@ -44,6 +46,40 @@ _SECRET_HEADERS = frozenset(
 #: password in the URL of an authenticating proxy, and are never printed.
 _SECRET_KWARGS = ("auth", "cookies", "proxies")
 
+#: What a codec raises on a corrupt body. Brotli and zstd errors have no base
+#: class but `Exception`. `OSError` is left out, because a caller's file can
+#: raise it.
+_DECODER_ERRORS = tuple(
+    error for error in BaseHTTPResponse.DECODER_ERROR_CLASSES if error is not OSError
+)
+
+#: Splits a URL into what precedes the host part, the host part with any user
+#: information, and the rest. A scheme needs a slash after it, because in
+#: `user:password@host` the user name looks like one.
+_URL_PARTS = re.compile(
+    r"""\A(\s*['"]?(?:(?:https?:|[a-z][a-z0-9+.-]*:(?=[/\\]))?[/\\]*))"""
+    r"([^/?#\\]*)(.*)\Z",
+    re.IGNORECASE | re.DOTALL,
+)
+#: An absolute URL that starts a word, split after the scheme.
+_URL_IN_TEXT = re.compile(r"(?<!\S)([^\s/?#]*:)(//\S*)")
+#: Messages that end with a URL as it was given, spaces included.
+_URL_AT_END = re.compile(
+    r"\A(Failed to parse: |No connection adapters were found for )(.*)\Z", re.DOTALL
+)
+#: Messages in which urllib3 or urllib.parse quotes the part of a URL it rejects.
+_QUOTED_PART = re.compile(
+    r"""\A(Failed\ to\ parse:\ (?:Host\ |Name\ )?|netloc\ |)
+    ((['"]).*\3)
+    (\ (?:is\ not\ a\ valid|contains\ invalid|does\ not\ appear\ to\ be)\ .*)\Z""",
+    re.DOTALL | re.VERBOSE,
+)
+#: The message with which `http.client` quotes a header, such as a cookie.
+_QUOTED_HEADER = "Invalid header value "
+_QUOTED_PORT = re.compile(
+    r"\A(Port could not be cast to integer value as )(.*)\Z", re.DOTALL
+)
+
 
 def _is_secret_header(name: object) -> bool:
     """Reports whether a request header called `name` carries a credential.
@@ -60,8 +96,8 @@ def _redacted(kwargs: Mapping[str, Any]) -> dict[str, Any]:
 
     The values of the credential headers and of the `auth`, `cookies` and
     `proxies` arguments are replaced by `<redacted>`. Nothing else changes: the
-    JSON body, `data`, `params`, the other headers and the URL are shown as
-    given, and the request that is sent still carries the real values.
+    JSON body, `data`, `params` and the other headers are shown as given, and
+    the request that is sent still carries the real values.
     """
     shown = dict(kwargs)
     for name in _SECRET_KWARGS:
@@ -74,6 +110,103 @@ def _redacted(kwargs: Mapping[str, Any]) -> dict[str, Any]:
             for key, value in headers.items()
         }
     return shown
+
+
+def _is_host(authority: str) -> bool:
+    """Reports whether `authority` is a host with an optional port."""
+    try:
+        return parse_url(f"http://{authority}").host is not None
+    except HTTPError:
+        return False
+
+
+def _without_userinfo(url: str) -> str:
+    """Returns `url` without the user name and password before its host.
+
+    An `@` in a path or query is not user information, so it stays. The
+    exception is a URL whose host part cannot be parsed. A raw `/`, `?` or `#`
+    in a password causes that, so everything up to the last `@` is replaced by
+    `<redacted>`. Without that mark, a mistyped URL could name another host.
+    """
+    if "@" not in url:
+        return url
+    [(prefix, authority, rest)] = _URL_PARTS.findall(url)
+    user, _, host = authority.rpartition("@")
+    if user == "<redacted>":
+        # Already cleaned. An error message can pass through here twice.
+        return url
+    if "@" in rest and not _is_host(host):
+        return f"{prefix}<redacted>@{rest.rpartition('@')[2]}"
+    return f"{prefix}{host}{rest}"
+
+
+def _shown_url(url: str | bytes) -> str:
+    """Returns the caller's `url` as text that is safe to show.
+
+    `requests` accepts `bytes`, which print as `b'...'`.
+    """
+    if isinstance(url, bytes):
+        # Latin-1 maps every byte to one character and back.
+        return str(_without_userinfo(url.decode("latin-1")).encode("latin-1"))
+    return _without_userinfo(str(url))
+
+
+def _host_parts(url: str) -> set[str]:
+    """Returns the pieces of the host part of `url` that a parser may quote."""
+    [(_, authority, _)] = _URL_PARTS.findall(url)
+    authority = authority.rpartition("@")[2]
+    return {authority, authority.rpartition(":")[0], *re.split("[.:]", authority)}
+
+
+def _shown_error(error: Exception, url: str | bytes) -> str:
+    """Returns the text of `error` without the credentials of any URL in it.
+
+    The text comes from `requests`, urllib3 or the standard library. The URL in
+    it can be the caller's, a normalized copy, a redirect target or a proxy, and
+    a parser can quote only the part it rejects. That part is replaced by
+    `<redacted>` unless it belongs to the visible host of a known URL. `error`
+    keeps its own text.
+
+    Args:
+        error (Exception): The exception to describe.
+        url (str | bytes): The URL the caller asked for.
+
+    Returns:
+        str: The text to print or to put in a new exception.
+    """
+    # The original names a character or byte, which can be part of a password.
+    if isinstance(error, UnicodeEncodeError):
+        return f"{error.encoding!r} codec can't encode a character: {error.reason}"
+    if isinstance(error, UnicodeDecodeError):
+        return f"{error.encoding!r} codec can't decode a byte: {error.reason}"
+
+    text = str(error)
+    if text.startswith(_QUOTED_HEADER):
+        return f"{_QUOTED_HEADER}<redacted>"
+    given = url.decode("utf-8", "replace") if isinstance(url, bytes) else str(url)
+    known = [
+        # requests drops leading whitespace.
+        given.lstrip(),
+        # The redirect target, if that is what failed.
+        getattr(getattr(error, "request", None), "url", None),
+    ]
+    visible: set[str] = set()
+    for address in known:
+        if not isinstance(address, str):
+            continue
+        shown = _without_userinfo(address)
+        visible |= _host_parts(shown)
+        if shown != address:
+            text = text.replace(address, shown)
+            text = text.replace(repr(address), repr(shown))
+
+    if part := _QUOTED_PART.match(text) or _QUOTED_PORT.match(text):
+        if part[2] in map(repr, visible):
+            return text
+        return text[: part.start(2)] + "'<redacted>'" + text[part.end(2) :]
+    if part := _URL_AT_END.match(text):
+        return f"{part[1]}{_without_userinfo(part[2])}"
+    return _URL_IN_TEXT.sub(lambda m: m[1] + _without_userinfo(m[2]), text)
 
 
 def _origin(url: str) -> tuple[str | None, str | None, int | None]:
@@ -372,14 +505,19 @@ class HTTPClient:
             requests.Response: The HTTP response object.
 
         Raises:
-            ValueError: If the specified HTTP method is not supported.
+            ValueError: If the specified HTTP method is not supported. Nothing
+                has been sent.
             HTTPConnectionError: If a connection error occurs after all retries.
             ResponseError: If an HTTP error status code is received after all retries.
-            HTTPClientError: If an upload cannot be rewound, or for other
-                request-related errors.
+            HTTPClientError: If an upload cannot be rewound, if a reply is
+                malformed, or for other request-related errors. A `ValueError`
+                raised while the request is prepared or sent, such as one from
+                your own upload generator, is wrapped too and kept as
+                `__cause__`.
         """
         normalized_method = self._validate_method(method)
         verbose = self.verbose
+        shown_url = _shown_url(url)
 
         # Ask for an unread body when we need to feed the progress bar.
         # An explicit stream belongs to the caller once we hand it over.
@@ -389,14 +527,39 @@ class HTTPClient:
 
         if verbose:
             print(
-                f"[VERBOSE] Sending {normalized_method} request to {url} "
-                f"with {_redacted(kwargs)}"
+                for_stdout(
+                    f"[VERBOSE] Sending {normalized_method} request to {shown_url} "
+                    f"with {_redacted(kwargs)}"
+                )
             )
 
         try:
-            response = self.session.request(
-                method=normalized_method, url=url, timeout=self.timeout, **kwargs
-            )
+            try:
+                response = self.session.request(
+                    method=normalized_method, url=url, timeout=self.timeout, **kwargs
+                )
+            except (requests.exceptions.RequestException, RecursionError):
+                # The clauses below handle the first. The second comes from a
+                # caller's `json=` argument, nested too deeply to encode.
+                raise
+            except (
+                HTTPError,
+                ValueError,
+                OverflowError,
+                RuntimeError,
+                KeyError,
+                *_DECODER_ERRORS,
+            ) as e:
+                # Requests lets these through when urllib3 cannot rewind an upload
+                # or when a reply has a malformed Location, Retry-After or redirect
+                # body, or a digest challenge with no realm. The server may have
+                # acted on the request, so a ValueError here would mislead the
+                # caller. Only this call is covered: a print that fails is not a
+                # failed request.
+                reason = _shown_error(e, url)
+                if verbose:
+                    print(for_stdout(f"[VERBOSE] RequestException: {reason}"))
+                raise HTTPClientError(f"Request failed: {reason}") from e
             try:
                 response.raise_for_status()
             except requests.exceptions.HTTPError:
@@ -416,33 +579,32 @@ class HTTPClient:
                         response,
                         chunk_size=self.DOWNLOAD_CHUNK_SIZE,
                         min_size=self.MIN_SIZE_FOR_PROGRESS,
-                        desc=f"Downloading {url}",
+                        desc=f"Downloading {shown_url}",
                     )
 
             return response
 
         except requests.exceptions.HTTPError as e:
+            reason = _shown_error(e, url)
             if verbose:
                 with close_on_failure(e.response):
-                    print(for_stdout(f"[VERBOSE] HTTPError: {e}"))
-            raise ResponseError(f"HTTP error occurred: {e!s}") from e
+                    print(for_stdout(f"[VERBOSE] HTTPError: {reason}"))
+            raise ResponseError(f"HTTP error occurred: {reason}") from e
         except (
             requests.exceptions.ConnectionError,
             requests.exceptions.RetryError,
         ) as e:
+            reason = _shown_error(e, url)
             if verbose:
-                print(for_stdout(f"[VERBOSE] ConnectionError: {e}"))
-            raise HTTPConnectionError(f"Failed to connect to {url}: {e!s}") from e
-        except (
-            requests.exceptions.RequestException,
-            LocationValueError,
-            UnrewindableBodyError,
-        ) as e:
-            # Requests can let urllib3 errors through when parsing a redirect
-            # host or rewinding an upload for a retry.
+                print(for_stdout(f"[VERBOSE] ConnectionError: {reason}"))
+            raise HTTPConnectionError(
+                f"Failed to connect to {shown_url}: {reason}"
+            ) from e
+        except requests.exceptions.RequestException as e:
+            reason = _shown_error(e, url)
             if verbose:
-                print(for_stdout(f"[VERBOSE] RequestException: {e}"))
-            raise HTTPClientError(f"Request failed: {e!s}") from e
+                print(for_stdout(f"[VERBOSE] RequestException: {reason}"))
+            raise HTTPClientError(f"Request failed: {reason}") from e
 
     # The verb methods below are `make_request` with the method fixed.
     # They carry no behaviour of their own, so they do not restate its contract:

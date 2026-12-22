@@ -30,7 +30,7 @@ and `urllib3`. There is no database, queue, or service. The artifact is a wheel.
 | `cli.py` | Argument parsing, header and body parsing, response rendering, error-to-exit-code mapping. Imports `HTTPClient` only after the help paths have been ruled out. |
 | `http_client.py` | The client: session construction, retry policy, method validation, exception translation. Asks `_download` whether to buffer a body, and hands it the response, error or success, when the answer is yes. |
 | `_download.py` | Private. Owns the progress-bar download whole: whether to drain, the size threshold, the deferred `tqdm` import, the chunk loop, writing the buffer back onto the response, and reading an error body that the stream left on the socket. |
-| `_terminal.py` | Private. Escapes control characters in text the server chose (headers, a text body, error messages) when stdout is a terminal, so a response cannot drive it. Imports only `sys`. |
+| `_terminal.py` | Private. Escapes control characters in text the server chose (headers, a text body, error messages) and in the verbose request line when stdout is a terminal, so neither can drive it. Imports only `sys`. |
 | `exceptions.py` | The exception classes. No dependencies, not even on `requests`. |
 
 The run-time dependency graph is acyclic and shallow. `exceptions` and
@@ -67,10 +67,10 @@ sequenceDiagram
     M->>C: main()
     C->>C: create_parser().parse_args()
     Note over C: HELP and error paths return here,<br/>without importing requests
-    C->>C: json.loads(data), parse -H headers
+    C->>C: check data with json.loads, parse -H headers
     C->>H: with HTTPClient(timeout, verbose, show_progress)
     H->>S: build session, mount retrying adapter
-    C->>H: client.make_request("POST", url, json=...)
+    C->>H: client.make_request("POST", url, data=..., headers=...)
     H->>H: validate method against ALLOWED_METHODS
     H->>S: request(...)
     S-->>H: Response (after any retries)

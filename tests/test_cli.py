@@ -107,7 +107,8 @@ class TestCLI(unittest.TestCase):
         mock_request.assert_called_once_with(
             "POST",
             "https://api.example.com",
-            json={"key": "value"},
+            data=b'{"key": "value"}',
+            headers={"Content-Type": "application/json"},
         )
 
     @patch(MAKE_REQUEST)
@@ -274,16 +275,6 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("nested too deeply", output.getvalue())
 
-    def test_json_can_exceed_the_recursion_limit_during_encoding(self) -> None:
-        """Encoding runs deeper in the call stack than the initial parse."""
-        with (
-            patch("requests.models.complexjson.dumps", side_effect=RecursionError),
-            patch("sys.stdout", new_callable=io.StringIO) as output,
-        ):
-            code = main(["POST", "http://127.0.0.1:9/", "-d", "[[]]"])
-        self.assertEqual(code, 1)
-        self.assertIn("nested too deeply", output.getvalue())
-
     def test_invalid_timeout_returns_one(self) -> None:
         """A non-positive integer is a CLI input error after argument parsing."""
         fake_stdout = io.StringIO()
@@ -429,6 +420,8 @@ class TestCLI(unittest.TestCase):
         )
         for flag, value in (
             ("-d", "{bad"),
+            ("-d", "NaN"),
+            ("-d", '"\udcff"'),
             ("-H", "broken"),
             ("-H", "Bad Name: value"),
             ("-H", "Authorization: test\nvalue"),

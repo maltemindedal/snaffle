@@ -15,6 +15,7 @@ undo the start-up win recorded in ADR 0002. `tests/test_init.py` guards that.
 from __future__ import annotations
 
 import io
+import sys
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any, cast
@@ -81,7 +82,8 @@ def buffer_into(
 
     A bar is drawn only once the response's `Content-Length` reaches `min_size`;
     below that, or when the server sends no length at all, the body is still
-    drained without a bar. A missing or unparsable length reads as `0`.
+    drained without a bar. A missing or unparsable length reads as `0`, and so
+    does one larger than any buffer can hold.
 
     The bar counts bytes as they crossed the wire, which is what `Content-Length`
     counts, so a gzip or Brotli body finishes at 100% rather than running past
@@ -103,6 +105,9 @@ def buffer_into(
     try:
         total = int(response.headers.get("content-length", 0))
     except ValueError:
+        total = 0
+    if total > sys.maxsize:
+        # tqdm overflows on a large enough total and keeps its global lock.
         total = 0
     # A caller retaining the traceback must not also retain a partial body.
     with io.BytesIO() as buffer:

@@ -49,6 +49,7 @@ shadow the real install.
 - **Single quotes inside the document.** JSON requires double quotes:
   `'{"key": "value"}'`, not `"{'key': 'value'}"`.
 - **A bare string.** `-d hello` is not JSON. `-d '"hello"'` is.
+- **`NaN` or `Infinity`.** JSON has neither, but `json.tool` accepts both.
 - **The shell ate the quotes.** On Windows `cmd.exe`, single quotes are not
   quoting characters. Use PowerShell, or escape for `cmd.exe`:
   `-d "{\"key\": \"value\"}"`.

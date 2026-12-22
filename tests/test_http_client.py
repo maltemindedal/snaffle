@@ -6,25 +6,29 @@ import contextlib
 import gzip
 import importlib.util
 import io
+import mmap
 import random
+import socket
 import socketserver
 import threading
 import unittest
 import weakref
 from array import array
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar, NoReturn, cast
 from unittest.mock import MagicMock, patch
 
 import requests
 from requests.adapters import HTTPAdapter
+from requests.auth import HTTPDigestAuth
 from tests._isolation import setUpModule  # noqa: F401
 from typing_extensions import override
 from urllib3.connectionpool import HTTPConnectionPool
 from urllib3.exceptions import (
     ConnectTimeoutError,
     LocationParseError,
+    ProtocolError,
     ReadTimeoutError,
     SSLError,
     UnrewindableBodyError,
@@ -499,6 +503,351 @@ class TestVerboseErrorsOnATerminal(unittest.TestCase):
                 self.assertNotIn("\x1b", terminal.getvalue())
                 self.assertIn("\\x1b]0;pwned\\x07", terminal.getvalue())
 
+    def test_the_callers_url_cannot_drive_a_terminal(self) -> None:
+        """Test the request line escapes control characters, and only on a terminal.
+
+        The URL can come from another program. Piped output keeps it as given.
+        """
+        url = "http://example.test/?\x1b]0;pwned\x07\x9b2J"
+        for stdout, shown in (
+            (_Terminal(), "http://example.test/?\\x1b]0;pwned\\x07\\x9b2J"),
+            (io.StringIO(), url),
+        ):
+            with (
+                self.subTest(terminal=stdout.isatty()),
+                patch("sys.stdout", new=stdout),
+                HTTPClient(
+                    verbose=True, session=_session_over(_RecordingAdapter())
+                ) as client,
+            ):
+                client.get(url)
+
+                self.assertEqual(
+                    stdout.getvalue().splitlines()[0],
+                    f"[VERBOSE] Sending GET request to {shown} with {{}}",
+                )
+
+
+#: Each URL and how the client shows it. Those that hold no user information are
+#: shown as given. The rest are odd shapes that still reveal a password.
+SHOWN_URLS: dict[str | bytes, str] = {
+    "http://USERX:PASSX@h.test/a?b=c#d": "http://h.test/a?b=c#d",
+    "http://USERX@h.test:80/": "http://h.test:80/",
+    "http://:PASSX@h.test/": "http://h.test/",
+    "http://USERX:PASSX@[::1]:80/": "http://[::1]:80/",
+    "http://USERX:PASSX@h.test/@scope/pkg?e=a@b.c": "http://h.test/@scope/pkg?e=a@b.c",
+    " http://USERX:PASSX@h.test/": " http://h.test/",
+    b"http://USERX:PASSX@h.test/": "b'http://h.test/'",
+    # Characters that belong percent-encoded in a password.
+    "http://USERX:PA@SSX@h.test/": "http://h.test/",
+    "http://USERX:PA/SSX@h.test/": "http://<redacted>@h.test/",
+    "http://USERX:PA?SSX@h.test/": "http://<redacted>@h.test/",
+    "http://USERX:PA#SSX@h.test/": "http://<redacted>@h.test/",
+    "http://USERX:PA\\SSX@h.test/": "http://<redacted>@h.test/",
+    "http://USERX:PA@/SSX@h.test/": "http://<redacted>@h.test/",
+    "http://USERX:PA SSX@h.test/": "http://h.test/",
+    "http://USERX:PA\n\tSSX@h.test/": "http://h.test/",
+    "http://USERX:%50A%2fSSX%20@h.test/": "http://h.test/",
+    # A bad port, and a scheme that is missing, unknown or mistyped.
+    "http://USERX:PASSX@h.test:99999/": "http://h.test:99999/",
+    "http://USERX:PASSX@h.test:bad/": "http://h.test:bad/",
+    "USERX:PASSX@h.test/": "h.test/",
+    "USERX@h.test/": "h.test/",
+    "//USERX:PASSX@h.test/": "//h.test/",
+    "http:/USERX:PASSX@h.test/": "http:/h.test/",
+    "http:USERX:PASSX@h.test/": "http:h.test/",
+    " http:/USERX:PASSX@h.test/": " http:/h.test/",
+    "http:/USERX:PA\nSSX@h.test/": "http:/h.test/",
+    "htps:/USERX:PASSX@h.test/": "htps:/h.test/",
+    "ftp://USERX:PASSX@h.test/": "ftp://h.test/",
+    "http://USERX:PASSX@/": "http:///",
+    # The host does not parse, so the rest may be a password. The cut is marked.
+    "http://h.test:99999/@s/p": "http://<redacted>@s/p",
+    "http://h.test:80a/?mail=a@b.c": "http://<redacted>@b.c",
+    # No user information.
+    "https://h.test/@scope/pkg": "https://h.test/@scope/pkg",
+    "https://h.test:8080/@scope/pkg": "https://h.test:8080/@scope/pkg",
+    "https://[::1]:8080/@scope": "https://[::1]:8080/@scope",
+    "https://h.test?email=a@b.c": "https://h.test?email=a@b.c",
+    "https://h.test/#a@b.c": "https://h.test/#a@b.c",
+    "https://h.test//files@v1/x": "https://h.test//files@v1/x",
+    "https://h.test/?next=http://a:b@c/": "https://h.test/?next=http://a:b@c/",
+    "h.test/@scope/pkg": "h.test/@scope/pkg",
+}
+
+
+class _CredentialHandler(_QuietHandler):
+    """Records the `Authorization` header and redirects to URLs with credentials."""
+
+    seen: ClassVar[list[str | None]] = []
+    locations: ClassVar[dict[str, str]] = {
+        "/absolute": "http://LOCUSER:LOCPASS@{host}/missing",
+        "/relative": "/missing",
+        "/unknown-scheme": "ftp://LOCUSER:LOCPASS@{host}/",
+        "/no-scheme": "LOCUSER:LOCPASS@{host}/",
+        "/slash": "http://LOCUSER:LOCPA/SS@{host}/",
+        "/bad-port": "http://LOCUSER:LOCPASS@127.0.0.1:bad/",
+        # U+2100 becomes "a/c" under NFKC, which urllib.parse refuses.
+        "/netloc": "http://LOCUSER:LOC\u2100PASS@{host}/",
+    }
+
+    def do_GET(self) -> None:
+        """Redirects, or answers 200 for `/ok` and 401 for anything else."""
+        self.seen.append(self.headers.get("Authorization"))
+        location = self.locations.get(self.path)
+        if location is None:
+            self.send_body(200 if self.path == "/ok" else 401, b"x" * 100)
+            return
+        location = location.format(host=f"127.0.0.1:{self.connection.getsockname()[1]}")
+        self.send_response(302)
+        self.send_header("Location", location.encode().decode("latin-1"))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class _SmallBarClient(HTTPClient):
+    """Draws a progress bar for any body."""
+
+    MIN_SIZE_FOR_PROGRESS = 1
+
+
+class TestUrlCredentials(_LocalServerTestCase):
+    """A user name and password in a URL are sent but never shown.
+
+    Error messages and verbose output are what gets pasted into issues and CI
+    logs. `requests` and urllib3 put the URL in their own messages, in several
+    spellings.
+    """
+
+    handler = _CredentialHandler
+    #: Parts of every synthetic credential, whole or cut short by a parser.
+    secrets = ("USERX", "PASS", "SSX", "'PA", "LOCUSER", "LOCPA")
+
+    @override
+    def setUp(self) -> None:
+        """Forgets the requests of the previous test."""
+        _CredentialHandler.seen.clear()
+
+    def _get(
+        self, url: str | bytes, raises: type[Exception] | None = None, **kwargs: Any
+    ) -> tuple[str, str]:
+        """Sends one verbose GET and returns all it printed and its error text."""
+        output = io.StringIO()
+        message = ""
+        with (
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+            _SmallBarClient(
+                timeout=5, retries=1, verbose=True, show_progress=True
+            ) as client,
+        ):
+            try:
+                client.get(cast(str, url), **kwargs)
+            except HTTPClientError as error:
+                self.assertIs(type(error), raises)
+                message = str(error)
+            else:
+                self.assertIsNone(raises)
+        return output.getvalue(), message
+
+    def _assert_hidden(self, *texts: str) -> None:
+        """Checks that no text holds any part of a credential."""
+        for text in texts:
+            for secret in self.secrets:
+                self.assertNotIn(secret.lower(), text.lower())
+
+    def _url(self, path: str, userinfo: str = "USERX:PASSX@") -> str:
+        """Returns a URL on the test server that holds `userinfo`."""
+        return self.base_url.replace("//", f"//{userinfo}") + path
+
+    def test_a_download_hides_them_and_still_sends_them(self) -> None:
+        """Test the request line and the progress label, and what the server gets."""
+        output, _ = self._get(self._url("/ok"))
+
+        self._assert_hidden(output)
+        self.assertIn(f"Sending GET request to {self.base_url}/ok with", output)
+        self.assertIn(f"Downloading {self.base_url}/ok", output)
+        self.assertEqual(_CredentialHandler.seen, ["Basic VVNFUlg6UEFTU1g="])
+
+    def test_an_error_status_hides_them(self) -> None:
+        """Test a 401, also when `requests` percent-encodes the password anew."""
+        for userinfo in ("USERX:PASSX@", "USERX:PA@SSX %2f%53\n\u00e9@", "USERX@"):
+            with self.subTest(userinfo=userinfo):
+                output, message = self._get(self._url("/401", userinfo), ResponseError)
+
+                self._assert_hidden(output, message)
+                self.assertTrue(message.endswith(f"for url: {self.base_url}/401"))
+                self.assertIn(f"for url: {self.base_url}/401\n", output)
+
+    def test_a_refused_connection_hides_them(self) -> None:
+        """Test the message still names the host that refused."""
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            address = f"127.0.0.1:{listener.getsockname()[1]}"
+
+        output, message = self._get(
+            f"http://USERX:PASSX@{address}//files@v1", HTTPConnectionError
+        )
+
+        self._assert_hidden(output, message)
+        self.assertIn(f"Failed to connect to http://{address}//files@v1: ", message)
+        self.assertIn("exceeded with url: //files@v1 (", message)
+
+    def test_a_redirect_hides_the_credentials_in_its_location(self) -> None:
+        """Test a server's `Location` is cleaned in every message that repeats it.
+
+        The caller never wrote these URLs, so nothing can look for them by name.
+        """
+        cases: dict[str, tuple[type[Exception], str]] = {
+            "/absolute": (ResponseError, "/missing"),
+            "/relative": (ResponseError, "/missing"),
+            "/unknown-scheme": (HTTPClientError, "for 'ftp://127.0.0.1"),
+            "/no-scheme": (HTTPClientError, "for '127.0.0.1"),
+            "/slash": (HTTPClientError, "'<redacted>'"),
+            "/bad-port": (HTTPClientError, "value as '"),
+            "/netloc": (HTTPClientError, "netloc '<redacted>' contains"),
+        }
+        for path, (raises, kept) in cases.items():
+            for userinfo in ("", "USERX:PASSX@"):
+                with self.subTest(path=path, userinfo=userinfo):
+                    output, message = self._get(self._url(path, userinfo), raises)
+
+                    self._assert_hidden(output, message)
+                    self.assertIn(kept, message)
+
+    def test_a_proxy_password_is_hidden(self) -> None:
+        """Test a proxy URL that cannot be parsed, which the target does not name."""
+        for proxy in ("http://USERX:PASSX@h.test:99999", "http://USERX:PA/SSX@h.test"):
+            with self.subTest(proxy=proxy):
+                output, message = self._get(
+                    f"{self.base_url}/ok", HTTPClientError, proxies={"http": proxy}
+                )
+
+                self._assert_hidden(output, message)
+                self.assertIn("Failed to parse: ", message)
+
+    def test_a_password_that_cannot_be_encoded_is_hidden(self) -> None:
+        """Test the codec error does not quote the character it stopped at."""
+        output, message = self._get(self._url("/ok", "USERX:\u20ac@"), HTTPClientError)
+
+        self.assertNotIn("20ac", output + message)
+        self.assertNotIn("\u20ac", output + message)
+        self.assertIn("'latin-1' codec can't encode a character", message)
+
+    def test_a_password_that_cannot_be_decoded_is_hidden(self) -> None:
+        """Test the codec error does not quote the byte it stopped at."""
+        output, message = self._get(b"http://USERX:\xffPASSX@h.test/", HTTPClientError)
+
+        self._assert_hidden(output.partition("\n")[2], message)
+        self.assertNotIn("0xff", message)
+        self.assertIn("'utf-8' codec can't decode a byte", message)
+
+    def test_a_password_in_a_bytes_url_is_hidden_when_quoted(self) -> None:
+        """Test an error that quotes a `bytes` URL as text."""
+        url = b'http:/USERX|PASSX"SSX@h.test/x y'
+        output, message = self._get(url, HTTPClientError)
+
+        self._assert_hidden(output, message)
+        self.assertIn("No host supplied", message)
+
+    def test_a_connection_error_hides_a_url_nobody_named(self) -> None:
+        """Test text from an adapter that names neither the target nor a redirect."""
+        failure = requests.ConnectionError(
+            "tunnel through http://USERX:PASSX@proxy.test:80/ failed for a@b.c"
+        )
+        adapter = _RecordingAdapter(failure=failure)
+        with (
+            HTTPClient(session=_session_over(adapter)) as client,
+            self.assertRaises(HTTPConnectionError) as caught,
+        ):
+            client.get("http://h.test/")
+
+        self.assertEqual(
+            str(caught.exception),
+            "Failed to connect to http://h.test/: "
+            "tunnel through http://proxy.test:80/ failed for a@b.c",
+        )
+
+    def test_a_cookie_that_cannot_be_sent_is_hidden(self) -> None:
+        """Test an invalid cookie, which `http.client` quotes in its message."""
+        output, message = self._get(
+            f"{self.base_url}/ok", HTTPClientError, cookies={"id": "PASSX\nx"}
+        )
+
+        self._assert_hidden(output, message)
+        self.assertIn("Invalid header value <redacted>", message)
+
+    def test_a_password_fragment_quoted_by_a_parser_is_hidden(self) -> None:
+        """Test two messages that depend on the Python version or the redirect."""
+        for text in (
+            "'PASSX' does not appear to be an IPv4 or IPv6 address",
+            "Port could not be cast to integer value as 'PASSX'",
+        ):
+            with self.subTest(text=text):
+                adapter = _RecordingAdapter(failure=ValueError(text))
+                with (
+                    HTTPClient(session=_session_over(adapter)) as client,
+                    self.assertRaises(HTTPClientError) as caught,
+                ):
+                    client.get("http://h.test/")
+
+                self.assertEqual(
+                    str(caught.exception),
+                    "Request failed: " + text.replace("PASSX", "<redacted>"),
+                )
+
+    def test_every_shape_of_url_is_shown_without_them(self) -> None:
+        """Test the request line and any error, and that other text is kept.
+
+        The transport answers from memory. Shapes that `requests` rejects first
+        put its own error text through the same checks.
+        """
+        for url, shown in SHOWN_URLS.items():
+            for failure in (None, requests.ConnectionError("refused")):
+                with self.subTest(url=url, failure=failure):
+                    output = io.StringIO()
+                    adapter = _RecordingAdapter(status=404, failure=failure)
+                    with (
+                        contextlib.redirect_stdout(output),
+                        HTTPClient(
+                            verbose=True, session=_session_over(adapter)
+                        ) as client,
+                        self.assertRaises(HTTPClientError) as caught,
+                    ):
+                        client.get(cast(str, url))
+
+                    message = str(caught.exception)
+                    self._assert_hidden(output.getvalue(), message)
+                    self.assertTrue(
+                        output.getvalue().startswith(
+                            f"[VERBOSE] Sending GET request to {shown} with {{}}\n"
+                        ),
+                        output.getvalue(),
+                    )
+                    if isinstance(caught.exception, HTTPConnectionError):
+                        self.assertEqual(
+                            message, f"Failed to connect to {shown}: refused"
+                        )
+
+    def test_a_malformed_host_without_credentials_is_still_named(self) -> None:
+        """Test hiding what a parser quotes does not hide an ordinary typo."""
+        label = "\u00fc" * 70
+        cases = {
+            "http://h.test:bad/": "'h.test:bad' is not a valid host or port",
+            f"{self.base_url}/bad-port": "integer value as 'bad'",
+            "http://USERX:PASSX@h.test:bad/": "'h.test:bad' is not a valid",
+            "http://USERX:PASSX@h h.test/": "Host 'h h.test' contains invalid",
+            "http://h.test:99999/@s/p": "Failed to parse: http://<redacted>@s/p",
+            f"http://h.{label}.test/": f"Name '{label}' is not a valid",
+            f"http://h.{label}:80/": f"Name '{label}' is not a valid",
+            "http://USERX:PA/SSX@h.test/": "'<redacted>' is not a valid",
+        }
+        for url, kept in cases.items():
+            with self.subTest(url=url):
+                output, message = self._get(url, HTTPClientError)
+
+                self._assert_hidden(output, message)
+                self.assertIn(kept, message)
+
 
 class TestSessionReuse(unittest.TestCase):
     """Test cases covering connection pooling and lifecycle."""
@@ -913,6 +1262,20 @@ class TestUploadReplay(_LocalServerTestCase):
                         requests.exceptions.UnrewindableBodyError,
                     )
                     self.assertEqual(self.uploads, [(path, b"hello")])
+
+    def test_a_redirect_cannot_replay_a_memory_map(self) -> None:
+        """An `mmap` can seek, but requests records no position to rewind it to."""
+        with mmap.mmap(-1, 5) as data:
+            data[:] = b"hello"
+            with (
+                HTTPClient(retries=1, timeout=1) as client,
+                self.assertRaises(HTTPClientError) as caught,
+            ):
+                client.post(self.base_url + "/307", data=data)
+        self.assertIsInstance(
+            caught.exception.__cause__, requests.exceptions.UnrewindableBodyError
+        )
+        self.assertEqual(self.uploads, [("/307", b"hello")])
 
     def test_a_reader_without_tell_cannot_be_replayed_after_a_lost_reply(self) -> None:
         """The server can read the entire upload before the connection breaks."""
@@ -1512,6 +1875,196 @@ class TestServerChosenLocation(_LocalServerTestCase):
             client.get(f"{self.base_url}/")
 
         self.assertIsInstance(caught.exception.__cause__, LocationParseError)
+
+
+#: Past the largest float, but short enough for `int()` to accept.
+HUGE_NUMBER = "9" * 400
+#: Big enough that a fault in the middle comes after some of it has decoded.
+GZIPPED_NOISE = gzip.compress(random.Random(0).randbytes(60_000))
+#: Replies that `requests` or urllib3 fails to parse, as status, headers and body.
+MALFORMED_REPLIES: dict[str, tuple[int, dict[str, str], bytes]] = {
+    "/port": (302, {"Location": "http://127.0.0.1:abc/"}, b""),
+    "/ipv6": (302, {"Location": "http://[::1/"}, b""),
+    "/bytes": (302, {"Location": "/\xff\xfe"}, b""),
+    "/retry-digits": (503, {"Retry-After": "9" * 5000}, b""),
+    "/retry-date": (
+        503,
+        {"Retry-After": f"Mon, {HUGE_NUMBER} Jan 2024 00:00:00 GMT"},
+        b"",
+    ),
+    "/corrupt-redirect": (
+        302,
+        {"Location": "/", "Content-Encoding": "gzip"},
+        GZIPPED_NOISE[:30_000] + b"\xff" * 3_000 + GZIPPED_NOISE[33_000:],
+    ),
+    "/short-redirect": (
+        302,
+        {"Location": "/", "Content-Encoding": "gzip", "Content-Length": "50"},
+        b"not gzip",
+    ),
+    "/brotli-redirect": (
+        302,
+        {"Location": "/", "Content-Encoding": "br"},
+        b"\xff" * 5_000,
+    ),
+    "/digest": (401, {"WWW-Authenticate": 'Digest nonce="b"'}, b""),
+    "/length": (200, {"Content-Length": HUGE_NUMBER}, b"abc"),
+}
+
+
+class _MalformedReplyHandler(_QuietHandler):
+    """Records each request and sends the entry of `MALFORMED_REPLIES` for its path."""
+
+    hits: ClassVar[list[str]] = []
+
+    def _reply(self) -> None:
+        """Reads the request body, then sends the reply and hangs up."""
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.hits.append(f"{self.command} {self.path}")
+        status, headers, body = MALFORMED_REPLIES.get(self.path, (200, {}, b""))
+        self.send_response(status)
+        for name, value in ({"Content-Length": str(len(body))} | headers).items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
+
+    do_GET = _reply
+    do_POST = _reply
+
+
+class TestMalformedReplies(_LocalServerTestCase):
+    """A reply that cannot be parsed is a failed request, not a bad argument.
+
+    `ValueError` tells the caller that nothing was sent. These replies arrive
+    after the server had the request.
+    """
+
+    handler = _MalformedReplyHandler
+
+    @override
+    def setUp(self) -> None:
+        """Forgets the requests of the previous test."""
+        _MalformedReplyHandler.hits.clear()
+
+    def test_a_malformed_reply_is_a_client_error(self) -> None:
+        """Test errors that `requests` does not wrap leave as `HTTPClientError`.
+
+        The port needs `auth`, because requests reads it only to decide whether
+        to keep the credentials. `Retry-After` needs a second attempt to be read.
+        """
+        basic = ("user", "synthetic")
+        cases: list[tuple[str, type[Exception], Any]] = [
+            ("/port", ValueError, basic),
+            ("/ipv6", ValueError, None),
+            ("/bytes", UnicodeDecodeError, None),
+            ("/retry-digits", ValueError, None),
+            ("/retry-date", OverflowError, None),
+            ("/corrupt-redirect", RuntimeError, None),
+            ("/short-redirect", ProtocolError, None),
+            ("/digest", KeyError, HTTPDigestAuth(*basic)),
+        ]
+        for path, cause, auth in cases:
+            with self.subTest(path=path):
+                _MalformedReplyHandler.hits.clear()
+                with (
+                    HTTPClient(timeout=5, retries=2) as client,
+                    self.assertRaises(HTTPClientError) as caught,
+                ):
+                    client.get(self.base_url + path, auth=auth)
+
+                self.assertIsInstance(caught.exception.__cause__, cause)
+                self.assertEqual(_MalformedReplyHandler.hits, [f"GET {path}"])
+
+    def test_a_broken_brotli_redirect_is_a_client_error(self) -> None:
+        """Test the decoder's own error, which derives straight from `Exception`."""
+        if importlib.util.find_spec("brotli") is None:
+            self.skipTest("the speedups extra is not installed")
+        with (
+            HTTPClient(timeout=5) as client,
+            self.assertRaises(HTTPClientError) as caught,
+        ):
+            client.post(f"{self.base_url}/brotli-redirect", data=b"x")
+
+        self.assertRegex(str(caught.exception), "brotli")
+        self.assertEqual(_MalformedReplyHandler.hits, ["POST /brotli-redirect"])
+
+    def test_json_nested_too_deeply_keeps_its_own_error(self) -> None:
+        """Test a `json=` argument the encoder cannot hold is not a failed request.
+
+        The depth that exhausts the encoder depends on the platform's stack, so
+        the transport raises the error.
+        """
+        failure = RecursionError("maximum recursion depth exceeded")
+        adapter = _RecordingAdapter(failure=failure)
+        with (
+            HTTPClient(session=_session_over(adapter)) as client,
+            self.assertRaises(RecursionError) as caught,
+        ):
+            client.post("http://h.test/", json=[])
+
+        self.assertIs(caught.exception, failure)
+
+    def test_a_write_the_server_received_is_not_a_value_error(self) -> None:
+        """Test a `POST` is sent once and its bad redirect is logged and wrapped."""
+        stdout = io.StringIO()
+        with (
+            contextlib.redirect_stdout(stdout),
+            HTTPClient(timeout=5, verbose=True) as client,
+            self.assertRaisesRegex(HTTPClientError, "Request failed: Invalid IPv6"),
+        ):
+            client.post(f"{self.base_url}/ipv6", data=b"x")
+
+        self.assertEqual(_MalformedReplyHandler.hits, ["POST /ipv6"])
+        self.assertIn("[VERBOSE] RequestException: Invalid IPv6", stdout.getvalue())
+
+    def test_an_absurd_length_draws_no_bar(self) -> None:
+        """Test a length no buffer can hold does not reach `tqdm`.
+
+        tqdm converts it to a float, which overflows and leaves its lock held.
+        The body is still short of the length, so the request fails.
+        """
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            HTTPClient(timeout=5, show_progress=True) as client,
+            self.assertRaises(HTTPClientError),
+        ):
+            client.get(f"{self.base_url}/length")
+
+        self.assertEqual(_MalformedReplyHandler.hits, ["GET /length"])
+
+    def test_an_error_from_the_callers_upload_is_wrapped(self) -> None:
+        """Test a generator's own `ValueError` is kept as the cause.
+
+        Part of the upload may have been sent, so it must not look like an
+        argument the client refused.
+        """
+        failure = ValueError("bad record")
+
+        def chunks() -> Iterator[bytes]:
+            yield b"first"
+            raise failure
+
+        with (
+            HTTPClient(timeout=5) as client,
+            self.assertRaises(HTTPClientError) as caught,
+        ):
+            client.post(f"{self.base_url}/", data=chunks())
+
+        self.assertIs(caught.exception.__cause__, failure)
+
+    def test_a_failed_verbose_write_is_not_a_failed_request(self) -> None:
+        """Test a closed stdout after a good reply keeps its own `ValueError`."""
+        closed = ValueError("I/O operation on closed file")
+        with (
+            HTTPClient(timeout=5, verbose=True) as client,
+            patch("builtins.print", side_effect=[None, closed, None]),
+            self.assertRaises(ValueError) as caught,
+        ):
+            client.get(f"{self.base_url}/")
+
+        self.assertIs(caught.exception, closed)
+        self.assertEqual(_MalformedReplyHandler.hits, ["GET /"])
 
 
 class _TruncatedErrorHandler(_QuietHandler):

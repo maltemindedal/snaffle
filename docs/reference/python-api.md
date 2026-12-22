@@ -44,7 +44,7 @@ The defaults are in the signature above.
 | --- | --- | --- |
 | `timeout` | `int` | Seconds to wait for a connection or between reads. Must be positive. The total request can take longer. |
 | `retries` | `int` | Attempt budget for each call to the default adapter, including the first attempt. Must be positive. Redirects start new calls. |
-| `verbose` | `bool` | Print the outgoing request, the response status and headers, and the underlying `requests` exception behind any failure, each prefixed `[VERBOSE]`. Snaffle hides the values of the `Authorization`, `Proxy-Authorization`, `Cookie` and `X-Api-Key` request headers and the `auth`, `cookies` and `proxies` arguments. Other values, including `data`, `params` and the URL, remain visible. |
+| `verbose` | `bool` | Print the outgoing request, the response status and headers, and the underlying `requests` exception behind any failure, each prefixed `[VERBOSE]`. Snaffle hides the values of the `Authorization`, `Proxy-Authorization`, `Cookie` and `X-Api-Key` request headers and the `auth`, `cookies` and `proxies` arguments, and leaves out the user name and password in a URL. Other values, including `data`, `params` and the rest of the URL with its query string, remain visible. |
 | `show_progress` | `bool` | Stream `GET` responses and draw a `tqdm` bar once `Content-Length` reaches `MIN_SIZE_FOR_PROGRESS`. A caller who passes `stream=True` opts out; see [`make_request`](#make_request). |
 | `session` | `requests.Session \| None` | The session to send through. `None` builds the pooled, retrying session described above. A session passed here is used exactly as it arrives; see below. |
 
@@ -167,7 +167,13 @@ Raises:
 | `ValueError` | `method` is not in `allowed_methods`. Raised before any network access. |
 | `ResponseError` | The response carried a 4xx or 5xx status. |
 | `HTTPConnectionError` | `requests` reported a connection error, or the retries for one ran out. |
-| `HTTPClientError` | Other request failures, including an upload that cannot rewind or a host urllib3 cannot parse. |
+| `HTTPClientError` | Other request failures, including an upload that cannot rewind, a host urllib3 cannot parse, or a malformed redirect or `Retry-After` from the server. A `ValueError` raised by your own upload generator is wrapped here too. |
+
+The `ValueError` row covers the method check only. A `ValueError` raised while
+`requests` prepares the request, sends it or parses the reply becomes
+`HTTPClientError`, with the original as `__cause__`. The server may already
+have acted on that request. An error from writing verbose output is not a
+failed request and is not translated.
 
 A retryable status that is still failing on the last attempt is a
 `ResponseError` carrying that status. The adapter is built with
@@ -249,8 +255,18 @@ Exception
 ```
 
 Catching `HTTPClientError` catches all three. Each carries a message string; the
-original exception is attached as `__cause__`. It comes from `requests`, or from
-urllib3 when a host cannot be parsed or a retry cannot rewind the body.
+original exception is attached as `__cause__`. It usually comes from `requests`.
+It comes from urllib3 when a host cannot be parsed or a retry cannot rewind the
+body. It can be a built-in exception such as `ValueError` when a reply is
+malformed or your upload generator raises one.
+
+The message leaves out the user name and password of a URL. If the host part of
+a URL cannot be read, the message can show `<redacted>` for the part that may
+hold a password.
+The original exception is unchanged. Its text, its `request` and its `response`
+can still hold the full URL, so a full traceback can show the password. Log
+`str(error)` instead of the traceback if your URLs carry credentials. A query
+string is shown in both.
 
 ```python
 try:

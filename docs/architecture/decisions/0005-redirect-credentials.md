@@ -1,6 +1,6 @@
 # 5. Redirect credentials
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 
 ## Context

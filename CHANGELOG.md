@@ -15,6 +15,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also fixes issues with proxy headers and the optional brotlicffi decoder.
   Run `uv sync --locked` in an updated clone to install the fix.
 
+- The `speedups` extra now requires brotli 1.2.1 or later. Version 1.2.0 has
+  an out-of-bounds write in its decoder
+  ([CVE-2026-111497](https://github.com/advisories/GHSA-9v8h-qqgm-4m35)).
+  A server could use a crafted compressed response to crash the client,
+  read its memory or possibly run code. An environment that already holds
+  1.2.0 keeps it until you update it. Run
+  `uv sync --locked --extra speedups` in an updated clone. In any other
+  environment, run `uv pip install --upgrade "brotli>=1.2.1"`. An
+  environment without a Brotli decoder is not affected. If you installed
+  brotlicffi yourself, upgrade it to 1.2.1.0 or later. It has the same flaw
+  and urllib3 prefers it to brotli.
+
+- The lockfile moves certifi from 2026.7.22 to 2026.11.20. The older version
+  trusts an emSign root certificate whose intermediate keys were compromised
+  ([CVE-2026-144304](https://github.com/certifi/python-certifi/security/advisories/GHSA-6q48-6c7w-9gw2)).
+  An attacker on the network path with one of those keys could intercept
+  HTTPS requests. Run `uv sync --locked` in an updated clone, with
+  `--extra speedups` if you use it. Installing the wheel does not replace an
+  older certifi, so run `uv pip install --upgrade certifi` in that
+  environment.
+
 - The default client stops on transport errors that urllib3 classifies as
   `other`, including TLS errors. Retrying them could repeat a write after
   the server had received it. A failure to establish a connection still
@@ -31,6 +52,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rejects malformed headers without printing their contents, even with
   `--verbose`. Previously an invalid name could reach the server and an
   error message could include a rejected credential.
+
+- Snaffle no longer shows the user name and password of a URL such as
+  `https://user:password@host/`. A 401 or a refused connection printed them
+  even without `--verbose`. They also appeared in the exception message, the
+  verbose request line and the progress label. The same now holds for a
+  redirect target or a proxy URL in an error message. The request still
+  sends them. The original exception on `__cause__` keeps the full URL, so a
+  Python traceback can still show it. Query strings stay visible. If you
+  logged such errors, check the logs and change the password.
+
+- On a terminal, the verbose request line now shows control characters in
+  the URL as `\xNN`. A URL from another program could previously use them to
+  retitle the window or clear the screen. Piped output is unchanged.
 
 ### Fixed
 
@@ -50,13 +84,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the client needs to repeat an upload. A session you provide continues to
   use its own adapters.
 
+- A malformed reply now raises `HTTPClientError`, with the original error as
+  `__cause__`. A redirect to an invalid address, a broken redirect body or an
+  oversized `Retry-After` could previously raise `ValueError`, or another
+  error outside the documented ones, after the server had received the
+  request. The API reference says `ValueError` means that nothing was sent,
+  so a caller could repeat a write by mistake. In some of these cases the
+  CLI printed a traceback. It now prints an error and exits with status 1.
+  An unsupported method still raises `ValueError`. A bad request argument,
+  such as a header value that cannot be encoded, and a `ValueError` from
+  your own upload generator are now wrapped as well. If you catch
+  `ValueError` for those, catch `HTTPClientError` instead. A
+  `Content-Length` too large for any buffer no longer makes the progress
+  bar raise `OverflowError`.
+
 - `-d null` now sends the JSON value `null` and keeps any content type you
   supply. Previously the CLI omitted the body. Omit `-d` or use `-d ''` if
   you want an empty body.
 
-- When a JSON argument is too deeply nested to parse or encode, the CLI
-  now prints an error and exits with status 1 without a traceback. Malformed
-  JSON and header arguments fail before the HTTP client loads.
+- `-d` now sends your JSON text unchanged, as UTF-8. Previously the CLI parsed
+  it and encoded the result, so `1.10` arrived as `1.1`, a repeated key was
+  dropped and `é` became `\u00e9`. Whitespace is now sent too. A number that
+  Python cannot represent, such as `1e400`, is no longer rejected. `NaN` and
+  `Infinity` are now reported as invalid JSON. Data that is not valid UTF-8 is
+  rejected before a request. Previously the CLI sent it in an altered form.
+  With `-v`, the request line shows the body as `'data': b'...'` instead of
+  `'json': {...}`, with the `Content-Type` header the CLI adds.
+
+- When a JSON argument is too deeply nested to parse, the CLI now prints an
+  error and exits with status 1 without a traceback. Malformed JSON and header
+  arguments fail before the HTTP client loads.
 
 - Snaffle now closes the response if you interrupt a progress download or
   verbose output fails before you receive the stream. It discards the partial
