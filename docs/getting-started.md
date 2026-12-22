@@ -145,7 +145,7 @@ headers or change credentials. Individual retry attempts do not appear here.
 ## Step 8. Watch an error
 
 Snaffle treats a final 4xx or 5xx status as an error. It prints a message
-in place of the body and exits with a failure code.
+before the response and exits with a failure code.
 
 ```bash
 uv run snaffle GET https://httpbin.org/status/404
@@ -153,6 +153,11 @@ uv run snaffle GET https://httpbin.org/status/404
 
 ```
 Error: HTTP error occurred: 404 Client Error: NOT FOUND for url: https://httpbin.org/status/404
+
+Status Code: 404
+
+Headers:
+...
 ```
 
 A `404` ends the request. The [retry table](reference/python-api.md#retry-behaviour)

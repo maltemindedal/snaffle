@@ -75,11 +75,12 @@ uv run snaffle GET https://httpbin.org/headers -H "Accept: application/json" -H 
 
 ## `Error: HTTP error occurred: 404 Client Error...`
 
-Not a bug. Snaffle calls `raise_for_status()`, so any 4xx or 5xx is an error:
-it prints the message instead of the response body and exits with a failure
-code ([exit codes](../reference/cli.md#exit-codes)).
+Not a bug. Snaffle calls `raise_for_status()`, so any 4xx or 5xx is an error
+and exits with a failure code ([exit codes](../reference/cli.md#exit-codes)).
+The status, headers and body follow the message. The body often says what was
+wrong with the request.
 
-To inspect the body of an error response, use the Python API and catch it:
+To inspect the body from Python, catch the exception:
 
 ```python
 from snaffle import HTTPClient, ResponseError

@@ -428,6 +428,77 @@ class TestJSONInput(_ConsoleTestCase):
         self.assertEqual(result.stderr, "")
 
 
+class TestErrorResponses(_ConsoleTestCase):
+    """A 4xx or 5xx reply is shown like any other, after the error line."""
+
+    @override
+    def setUp(self) -> None:
+        """Serve one error reply per path."""
+        replies = {
+            "/json": (422, {"X-Reason": "name"}, b'{"detail":"name is required"}'),
+            "/empty": (404, {}, b""),
+            "/short": (500, {"Content-Length": "50"}, b"cut off"),
+        }
+
+        class Handler(_QuietHandler):
+            def do_GET(self) -> None:
+                """Send the reply for the path and hang up."""
+                status, headers, body = replies[self.path]
+                self.send_response(status)
+                for name, value in (
+                    {"Content-Length": str(len(body))} | headers
+                ).items():
+                    self.send_header(name, value)
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+                self.close_connection = True
+
+            do_POST = do_GET
+            do_HEAD = do_GET
+
+        self.url = f"http://127.0.0.1:{self._listen(Handler)}"
+
+    def test_the_reply_follows_the_error_line(self) -> None:
+        """The server's explanation is in the body, so the CLI has to show it."""
+        for method, args in (("POST", ()), ("GET", ("--progress",)), ("GET", ("-v",))):
+            with self.subTest(method=method, args=args):
+                result = _run_cli(method, f"{self.url}/json", *args)
+
+                self.assertEqual((result.returncode, result.stderr), (1, ""))
+                error, _, reply = result.stdout.partition("\n\nStatus Code: 422\n")
+                self.assertIn("Error: HTTP error occurred: 422", error)
+                self.assertIn("\nHeaders:\n", reply)
+                self.assertIn("X-Reason: name\n", reply)
+                self.assertTrue(
+                    reply.endswith(
+                        '\nResponse Body:\n{\n    "detail": "name is required"\n}\n'
+                    ),
+                    reply,
+                )
+
+    def test_an_error_without_a_body_shows_status_and_headers(self) -> None:
+        """An empty body, or the reply to `HEAD`, leaves out the body section."""
+        for method, path in (("GET", "/empty"), ("HEAD", "/json")):
+            with self.subTest(method=method):
+                result = _run_cli(method, self.url + path)
+
+                self.assertEqual((result.returncode, result.stderr), (1, ""))
+                self.assertIn("\nHeaders:\n", result.stdout)
+                self.assertNotIn("Response Body:", result.stdout)
+
+    def test_a_body_that_breaks_off_still_shows_the_status(self) -> None:
+        """With `--progress` the status arrives before the body fails to."""
+        result = _run_cli("GET", f"{self.url}/short", "--progress")
+
+        self.assertEqual((result.returncode, result.stderr), (1, ""))
+        self.assertIn("Error: HTTP error occurred: 500", result.stdout)
+        self.assertIn("\nStatus Code: 500\n", result.stdout)
+        self.assertTrue(
+            result.stdout.endswith("\nError: the response body could not be read\n")
+        )
+
+
 class _Utf8Handler(BaseHTTPRequestHandler):
     """Serves a UTF-8 text body that no ASCII stdout can represent."""
 
