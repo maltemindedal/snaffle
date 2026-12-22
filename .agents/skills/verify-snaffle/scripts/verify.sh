@@ -90,8 +90,8 @@ test_gate() {
 
 # The real user path: `snaffle <METHOD> <url>` against a local server this run starts.
 cli() {
-  # Keep the proxy bypass local to the drive. A user's .netrc can also
-  # replace the Authorization header that the fixture needs to check.
+  # Keep the proxy bypass local to the drive. A user's .netrc could add
+  # credentials to the requests that carry no Authorization header.
   local -x NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 NETRC=/dev/null
   run cli-help uv run --no-sync snaffle --help
   expect "--help exits 0" "$ART/cli-help.exit" '^0$'

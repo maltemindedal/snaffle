@@ -252,9 +252,10 @@ Some of them surprise people who put credentials on the command line.
 
 - **Environment and `~/.netrc`.** `requests` reads `HTTP_PROXY`, `HTTPS_PROXY`,
   `NO_PROXY`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` from the environment,
-  and credentials from `~/.netrc`. A `~/.netrc` entry for the host replaces an
-  `Authorization` header passed with `-H`, without a message, so the request is
-  made as the `.netrc` identity.
+  and credentials from `~/.netrc`. An `Authorization` header passed with `-H`
+  wins over a `~/.netrc` entry for the host. Without the header, the entry is
+  used and `-v` does not show it. After a redirect to another host, `requests`
+  drops the header and uses the entry for the new host, if there is one.
 - **Redirects.** A server can redirect the CLI to another host, including an
   internal address. A 307 or 308 can send the method and body again.
   Snaffle removes `X-Api-Key` if the scheme, host or effective port changes.

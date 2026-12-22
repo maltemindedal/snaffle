@@ -53,10 +53,9 @@ entry describes it under a `Security` heading.
 
 Snaffle is a thin layer over `requests` and `urllib3`, and inherits some of
 their defaults on purpose. The [security notes](docs/reference/cli.md#security-notes)
-in the CLI reference document them: `~/.netrc` credentials replacing an
-`Authorization` header, redirects followed to internal addresses, no limit on
-response size on the command line, secrets visible in shell history, and what
-`-v` prints. Those are known behaviour, not vulnerabilities, unless you can show
+in the CLI reference document them: `~/.netrc` credentials sent without a
+message, redirects followed to internal addresses, no limit on response size on
+the command line, secrets visible in shell history, and what `-v` prints. Those are known behaviour, not vulnerabilities, unless you can show
 a consequence the notes do not describe.
 
 A vulnerability in a dependency (`requests`, `urllib3`, `tqdm`, or the codecs in
