@@ -167,7 +167,7 @@ Raises:
 | `ValueError` | `method` is not in `allowed_methods`. Raised before any network access. |
 | `ResponseError` | The response carried a 4xx or 5xx status. |
 | `HTTPConnectionError` | `requests` reported a connection error, or the retries for one ran out. |
-| `HTTPClientError` | Other request failures, including an upload that cannot rewind, a host urllib3 cannot parse, or a malformed redirect or `Retry-After` from the server. An error raised by your own upload generator is wrapped here too. |
+| `HTTPClientError` | Other request failures, including an upload that cannot rewind, a host urllib3 cannot parse, or a malformed redirect or `Retry-After` from the server. A `ValueError` raised by your own upload generator is wrapped here too. |
 
 The `ValueError` row covers the method check only. A `ValueError` raised while
 `requests` prepares the request, sends it or parses the reply becomes
@@ -258,10 +258,11 @@ Catching `HTTPClientError` catches all three. Each carries a message string; the
 original exception is attached as `__cause__`. It usually comes from `requests`.
 It comes from urllib3 when a host cannot be parsed or a retry cannot rewind the
 body. It can be a built-in exception such as `ValueError` when a reply is
-malformed or your upload generator fails.
+malformed or your upload generator raises one.
 
-The message leaves out the user name and password of a URL. Where a parser
-quoted part of a URL that it could not read, the message can show `<redacted>`.
+The message leaves out the user name and password of a URL. If the host part of
+a URL cannot be read, the message can show `<redacted>` for the part that may
+hold a password.
 The original exception is unchanged. Its text, its `request` and its `response`
 can still hold the full URL, so a full traceback can show the password. Log
 `str(error)` instead of the traceback if your URLs carry credentials. A query

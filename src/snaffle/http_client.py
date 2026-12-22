@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.exceptions import HTTPError
+from urllib3.response import BaseHTTPResponse
 from urllib3.util import parse_url
 from urllib3.util.retry import Retry
 
@@ -45,6 +46,13 @@ _SECRET_HEADERS = frozenset(
 #: password in the URL of an authenticating proxy, and are never printed.
 _SECRET_KWARGS = ("auth", "cookies", "proxies")
 
+#: What a codec raises on a corrupt body. Brotli and zstd errors have no base
+#: class but `Exception`. `OSError` is left out, because a caller's file can
+#: raise it.
+_DECODER_ERRORS = tuple(
+    error for error in BaseHTTPResponse.DECODER_ERROR_CLASSES if error is not OSError
+)
+
 #: Splits a URL into what precedes the host part, the host part with any user
 #: information, and the rest. A scheme needs a slash after it, because in
 #: `user:password@host` the user name looks like one.
@@ -66,6 +74,8 @@ _QUOTED_PART = re.compile(
     (\ (?:is\ not\ a\ valid|contains\ invalid|does\ not\ appear\ to\ be)\ .*)\Z""",
     re.DOTALL | re.VERBOSE,
 )
+#: The message with which `http.client` quotes a header, such as a cookie.
+_QUOTED_HEADER = "Invalid header value "
 _QUOTED_PORT = re.compile(
     r"\A(Port could not be cast to integer value as )(.*)\Z", re.DOTALL
 )
@@ -115,15 +125,19 @@ def _without_userinfo(url: str) -> str:
 
     An `@` in a path or query is not user information, so it stays. The
     exception is a URL whose host part cannot be parsed. A raw `/`, `?` or `#`
-    in a password causes that, so everything up to the last `@` is dropped.
+    in a password causes that, so everything up to the last `@` is replaced by
+    `<redacted>`. Without that mark, a mistyped URL could name another host.
     """
     if "@" not in url:
         return url
     [(prefix, authority, rest)] = _URL_PARTS.findall(url)
-    authority = authority.rpartition("@")[2]
-    if "@" in rest and not _is_host(authority):
-        return f"{prefix}{rest.rpartition('@')[2]}"
-    return f"{prefix}{authority}{rest}"
+    user, _, host = authority.rpartition("@")
+    if user == "<redacted>":
+        # Already cleaned. An error message can pass through here twice.
+        return url
+    if "@" in rest and not _is_host(host):
+        return f"{prefix}<redacted>@{rest.rpartition('@')[2]}"
+    return f"{prefix}{host}{rest}"
 
 
 def _shown_url(url: str | bytes) -> str:
@@ -140,8 +154,8 @@ def _shown_url(url: str | bytes) -> str:
 def _host_parts(url: str) -> set[str]:
     """Returns the pieces of the host part of `url` that a parser may quote."""
     [(_, authority, _)] = _URL_PARTS.findall(url)
-    host, _, port = authority.rpartition(":")
-    return {authority, host, port, *authority.split("."), *host.split(".")}
+    authority = authority.rpartition("@")[2]
+    return {authority, authority.rpartition(":")[0], *re.split("[.:]", authority)}
 
 
 def _shown_error(error: Exception, url: str | bytes) -> str:
@@ -160,11 +174,15 @@ def _shown_error(error: Exception, url: str | bytes) -> str:
     Returns:
         str: The text to print or to put in a new exception.
     """
+    # The original names a character or byte, which can be part of a password.
     if isinstance(error, UnicodeEncodeError):
-        # The original names a character, which can be part of a password.
         return f"{error.encoding!r} codec can't encode a character: {error.reason}"
+    if isinstance(error, UnicodeDecodeError):
+        return f"{error.encoding!r} codec can't decode a byte: {error.reason}"
 
     text = str(error)
+    if text.startswith(_QUOTED_HEADER):
+        return f"{_QUOTED_HEADER}<redacted>"
     given = url.decode("utf-8", "replace") if isinstance(url, bytes) else str(url)
     known = [
         # requests drops leading whitespace.
@@ -521,15 +539,23 @@ class HTTPClient:
                     method=normalized_method, url=url, timeout=self.timeout, **kwargs
                 )
             except (requests.exceptions.RequestException, RecursionError):
-                # The clauses below handle the first. The CLI reports the second
-                # as data nested too deeply.
+                # The clauses below handle the first. The second comes from a
+                # caller's `json=` argument, nested too deeply to encode.
                 raise
-            except (HTTPError, ValueError, OverflowError, RuntimeError, KeyError) as e:
+            except (
+                HTTPError,
+                ValueError,
+                OverflowError,
+                RuntimeError,
+                KeyError,
+                *_DECODER_ERRORS,
+            ) as e:
                 # Requests lets these through when urllib3 cannot rewind an upload
-                # or when a reply has a malformed Location, Retry-After, redirect
-                # body or digest challenge. The server may have acted on the
-                # request, so a ValueError here would mislead the caller. Only
-                # this call is covered: a print that fails is not a failed request.
+                # or when a reply has a malformed Location, Retry-After or redirect
+                # body, or a digest challenge with no realm. The server may have
+                # acted on the request, so a ValueError here would mislead the
+                # caller. Only this call is covered: a print that fails is not a
+                # failed request.
                 reason = _shown_error(e, url)
                 if verbose:
                     print(for_stdout(f"[VERBOSE] RequestException: {reason}"))

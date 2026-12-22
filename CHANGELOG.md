@@ -23,7 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.2.0 keeps it until you update it. Run
   `uv sync --locked --extra speedups` in an updated clone. In any other
   environment, run `uv pip install --upgrade "brotli>=1.2.1"`. An
-  environment without a Brotli decoder is not affected.
+  environment without a Brotli decoder is not affected. If you installed
+  brotlicffi yourself, upgrade it to 1.2.1.0 or later. It has the same flaw
+  and urllib3 prefers it to brotli.
 
 - The lockfile moves certifi from 2026.7.22 to 2026.11.20. The older version
   trusts an emSign root certificate whose intermediate keys were compromised
