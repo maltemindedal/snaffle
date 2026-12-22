@@ -12,19 +12,21 @@ import threading
 import unittest
 import weakref
 from array import array
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar, NoReturn, cast
 from unittest.mock import MagicMock, patch
 
 import requests
 from requests.adapters import HTTPAdapter
+from requests.auth import HTTPDigestAuth
 from tests._isolation import setUpModule  # noqa: F401
 from typing_extensions import override
 from urllib3.connectionpool import HTTPConnectionPool
 from urllib3.exceptions import (
     ConnectTimeoutError,
     LocationParseError,
+    ProtocolError,
     ReadTimeoutError,
     SSLError,
     UnrewindableBodyError,
@@ -1512,6 +1514,162 @@ class TestServerChosenLocation(_LocalServerTestCase):
             client.get(f"{self.base_url}/")
 
         self.assertIsInstance(caught.exception.__cause__, LocationParseError)
+
+
+#: Past the largest float, but short enough for `int()` to accept.
+HUGE_NUMBER = "9" * 400
+#: Big enough that a fault in the middle comes after some of it has decoded.
+GZIPPED_NOISE = gzip.compress(random.Random(0).randbytes(60_000))
+#: Replies that `requests` or urllib3 fails to parse, as status, headers and body.
+MALFORMED_REPLIES: dict[str, tuple[int, dict[str, str], bytes]] = {
+    "/port": (302, {"Location": "http://127.0.0.1:abc/"}, b""),
+    "/ipv6": (302, {"Location": "http://[::1/"}, b""),
+    "/bytes": (302, {"Location": "/\xff\xfe"}, b""),
+    "/retry-digits": (503, {"Retry-After": "9" * 5000}, b""),
+    "/retry-date": (
+        503,
+        {"Retry-After": f"Mon, {HUGE_NUMBER} Jan 2024 00:00:00 GMT"},
+        b"",
+    ),
+    "/corrupt-redirect": (
+        302,
+        {"Location": "/", "Content-Encoding": "gzip"},
+        GZIPPED_NOISE[:30_000] + b"\xff" * 3_000 + GZIPPED_NOISE[33_000:],
+    ),
+    "/short-redirect": (
+        302,
+        {"Location": "/", "Content-Encoding": "gzip", "Content-Length": "50"},
+        b"not gzip",
+    ),
+    "/digest": (401, {"WWW-Authenticate": 'Digest nonce="b"'}, b""),
+    "/length": (200, {"Content-Length": HUGE_NUMBER}, b"abc"),
+}
+
+
+class _MalformedReplyHandler(_QuietHandler):
+    """Records each request and sends the entry of `MALFORMED_REPLIES` for its path."""
+
+    hits: ClassVar[list[str]] = []
+
+    def _reply(self) -> None:
+        """Reads the request body, then sends the reply and hangs up."""
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.hits.append(f"{self.command} {self.path}")
+        status, headers, body = MALFORMED_REPLIES.get(self.path, (200, {}, b""))
+        self.send_response(status)
+        for name, value in ({"Content-Length": str(len(body))} | headers).items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
+
+    do_GET = _reply
+    do_POST = _reply
+
+
+class TestMalformedReplies(_LocalServerTestCase):
+    """A reply that cannot be parsed is a failed request, not a bad argument.
+
+    `ValueError` tells the caller that nothing was sent. These replies arrive
+    after the server had the request.
+    """
+
+    handler = _MalformedReplyHandler
+
+    @override
+    def setUp(self) -> None:
+        """Forgets the requests of the previous test."""
+        _MalformedReplyHandler.hits.clear()
+
+    def test_a_malformed_reply_is_a_client_error(self) -> None:
+        """Test errors that `requests` does not wrap leave as `HTTPClientError`.
+
+        The port needs `auth`, because requests reads it only to decide whether
+        to keep the credentials. `Retry-After` needs a second attempt to be read.
+        """
+        basic = ("user", "synthetic")
+        cases: list[tuple[str, type[Exception], Any]] = [
+            ("/port", ValueError, basic),
+            ("/ipv6", ValueError, None),
+            ("/bytes", UnicodeDecodeError, None),
+            ("/retry-digits", ValueError, None),
+            ("/retry-date", OverflowError, None),
+            ("/corrupt-redirect", RuntimeError, None),
+            ("/short-redirect", ProtocolError, None),
+            ("/digest", KeyError, HTTPDigestAuth(*basic)),
+        ]
+        for path, cause, auth in cases:
+            with self.subTest(path=path):
+                _MalformedReplyHandler.hits.clear()
+                with (
+                    HTTPClient(timeout=5, retries=2) as client,
+                    self.assertRaises(HTTPClientError) as caught,
+                ):
+                    client.get(self.base_url + path, auth=auth)
+
+                self.assertIsInstance(caught.exception.__cause__, cause)
+                self.assertEqual(_MalformedReplyHandler.hits, [f"GET {path}"])
+
+    def test_a_write_the_server_received_is_not_a_value_error(self) -> None:
+        """Test a `POST` is sent once and its bad redirect is logged and wrapped."""
+        stdout = io.StringIO()
+        with (
+            contextlib.redirect_stdout(stdout),
+            HTTPClient(timeout=5, verbose=True) as client,
+            self.assertRaisesRegex(HTTPClientError, "Request failed: Invalid IPv6"),
+        ):
+            client.post(f"{self.base_url}/ipv6", data=b"x")
+
+        self.assertEqual(_MalformedReplyHandler.hits, ["POST /ipv6"])
+        self.assertIn("[VERBOSE] RequestException: Invalid IPv6", stdout.getvalue())
+
+    def test_an_absurd_length_draws_no_bar(self) -> None:
+        """Test a length no buffer can hold does not reach `tqdm`.
+
+        tqdm converts it to a float, which overflows and leaves its lock held.
+        The body is still short of the length, so the request fails.
+        """
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            HTTPClient(timeout=5, show_progress=True) as client,
+            self.assertRaises(HTTPClientError),
+        ):
+            client.get(f"{self.base_url}/length")
+
+        self.assertEqual(_MalformedReplyHandler.hits, ["GET /length"])
+
+    def test_an_error_from_the_callers_upload_is_wrapped(self) -> None:
+        """Test a generator's own `ValueError` is kept as the cause.
+
+        Part of the upload may have been sent, so it must not look like an
+        argument the client refused.
+        """
+        failure = ValueError("bad record")
+
+        def chunks() -> Iterator[bytes]:
+            yield b"first"
+            raise failure
+
+        with (
+            HTTPClient(timeout=5) as client,
+            self.assertRaises(HTTPClientError) as caught,
+        ):
+            client.post(f"{self.base_url}/", data=chunks())
+
+        self.assertIs(caught.exception.__cause__, failure)
+
+    def test_a_failed_verbose_write_is_not_a_failed_request(self) -> None:
+        """Test a closed stdout after a good reply keeps its own `ValueError`."""
+        closed = ValueError("I/O operation on closed file")
+        with (
+            HTTPClient(timeout=5, verbose=True) as client,
+            patch("builtins.print", side_effect=[None, closed, None]),
+            self.assertRaises(ValueError) as caught,
+        ):
+            client.get(f"{self.base_url}/")
+
+        self.assertIs(caught.exception, closed)
+        self.assertEqual(_MalformedReplyHandler.hits, ["GET /"])
 
 
 class _TruncatedErrorHandler(_QuietHandler):

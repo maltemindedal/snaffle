@@ -167,7 +167,13 @@ Raises:
 | `ValueError` | `method` is not in `allowed_methods`. Raised before any network access. |
 | `ResponseError` | The response carried a 4xx or 5xx status. |
 | `HTTPConnectionError` | `requests` reported a connection error, or the retries for one ran out. |
-| `HTTPClientError` | Other request failures, including an upload that cannot rewind or a host urllib3 cannot parse. |
+| `HTTPClientError` | Other request failures, including an upload that cannot rewind, a host urllib3 cannot parse, or a malformed redirect or `Retry-After` from the server. An error raised by your own upload generator is wrapped here too. |
+
+The `ValueError` row covers the method check only. A `ValueError` raised while
+`requests` prepares the request, sends it or parses the reply becomes
+`HTTPClientError`, with the original as `__cause__`. The server may already
+have acted on that request. An error from writing verbose output is not a
+failed request and is not translated.
 
 A retryable status that is still failing on the last attempt is a
 `ResponseError` carrying that status. The adapter is built with
@@ -249,8 +255,10 @@ Exception
 ```
 
 Catching `HTTPClientError` catches all three. Each carries a message string; the
-original exception is attached as `__cause__`. It comes from `requests`, or from
-urllib3 when a host cannot be parsed or a retry cannot rewind the body.
+original exception is attached as `__cause__`. It usually comes from `requests`.
+It comes from urllib3 when a host cannot be parsed or a retry cannot rewind the
+body. It can be a built-in exception such as `ValueError` when a reply is
+malformed or your upload generator fails.
 
 ```python
 try:

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.exceptions import LocationValueError, UnrewindableBodyError
+from urllib3.exceptions import HTTPError
 from urllib3.util import parse_url
 from urllib3.util.retry import Retry
 
@@ -372,11 +372,15 @@ class HTTPClient:
             requests.Response: The HTTP response object.
 
         Raises:
-            ValueError: If the specified HTTP method is not supported.
+            ValueError: If the specified HTTP method is not supported. Nothing
+                has been sent.
             HTTPConnectionError: If a connection error occurs after all retries.
             ResponseError: If an HTTP error status code is received after all retries.
-            HTTPClientError: If an upload cannot be rewound, or for other
-                request-related errors.
+            HTTPClientError: If an upload cannot be rewound, if a reply is
+                malformed, or for other request-related errors. A `ValueError`
+                raised while the request is prepared or sent, such as one from
+                your own upload generator, is wrapped too and kept as
+                `__cause__`.
         """
         normalized_method = self._validate_method(method)
         verbose = self.verbose
@@ -394,9 +398,23 @@ class HTTPClient:
             )
 
         try:
-            response = self.session.request(
-                method=normalized_method, url=url, timeout=self.timeout, **kwargs
-            )
+            try:
+                response = self.session.request(
+                    method=normalized_method, url=url, timeout=self.timeout, **kwargs
+                )
+            except (requests.exceptions.RequestException, RecursionError):
+                # The clauses below handle the first. The CLI reports the second
+                # as data nested too deeply.
+                raise
+            except (HTTPError, ValueError, OverflowError, RuntimeError, KeyError) as e:
+                # Requests lets these through when urllib3 cannot rewind an upload
+                # or when a reply has a malformed Location, Retry-After, redirect
+                # body or digest challenge. The server may have acted on the
+                # request, so a ValueError here would mislead the caller. Only
+                # this call is covered: a print that fails is not a failed request.
+                if verbose:
+                    print(for_stdout(f"[VERBOSE] RequestException: {e}"))
+                raise HTTPClientError(f"Request failed: {e!s}") from e
             try:
                 response.raise_for_status()
             except requests.exceptions.HTTPError:
@@ -433,13 +451,7 @@ class HTTPClient:
             if verbose:
                 print(for_stdout(f"[VERBOSE] ConnectionError: {e}"))
             raise HTTPConnectionError(f"Failed to connect to {url}: {e!s}") from e
-        except (
-            requests.exceptions.RequestException,
-            LocationValueError,
-            UnrewindableBodyError,
-        ) as e:
-            # Requests can let urllib3 errors through when parsing a redirect
-            # host or rewinding an upload for a retry.
+        except requests.exceptions.RequestException as e:
             if verbose:
                 print(for_stdout(f"[VERBOSE] RequestException: {e}"))
             raise HTTPClientError(f"Request failed: {e!s}") from e

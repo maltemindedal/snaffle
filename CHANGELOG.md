@@ -69,6 +69,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the client needs to repeat an upload. A session you provide continues to
   use its own adapters.
 
+- A malformed reply now raises `HTTPClientError`, with the original error as
+  `__cause__`. A redirect to an invalid address, a broken redirect body or an
+  oversized `Retry-After` could previously raise `ValueError`, or another
+  error outside the documented ones, after the server had received the
+  request. The API reference says `ValueError` means that nothing was sent,
+  so a caller could repeat a write by mistake. In some of these cases the
+  CLI printed a traceback. It now prints an error and exits with status 1.
+  An unsupported method still raises `ValueError`. A bad request argument,
+  such as a header value that cannot be encoded, and a `ValueError` from
+  your own upload generator are now wrapped as well. If you catch
+  `ValueError` for those, catch `HTTPClientError` instead. A
+  `Content-Length` too large for any buffer no longer makes the progress
+  bar raise `OverflowError`.
+
 - `-d null` now sends the JSON value `null` and keeps any content type you
   supply. Previously the CLI omitted the body. Omit `-d` or use `-d ''` if
   you want an empty body.
