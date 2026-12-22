@@ -80,7 +80,8 @@ Code:
 | `import snaffle` and the CLI help path do not load `requests`. | `test_import_does_not_pull_in_requests` in `tests/test_init.py`, `test_help_path_does_not_import_requests` in `tests/test_cli.py` |
 | Nor do they load `tqdm`. Annotate with a `TYPE_CHECKING` import and import at call time with a comment citing ADR 0002, as `cli.py` and `_download.py` do. | The same import tests check `tqdm`. |
 | Translate `requests` and urllib3 exceptions in `HTTPClient.make_request` only, with `raise ... from e`. | Review only |
-| Send server-chosen text bound for stdout through `_terminal.for_stdout`, and request arguments printed by `--verbose` through `_redacted()`. | Review only |
+| Send server-chosen text and the caller's URL bound for stdout through `_terminal.for_stdout`, and request arguments printed by `--verbose` through `_redacted()`. | Review only |
+| Show a URL through `_shown_url()` and the text of a caught exception through `_shown_error()`, so neither reveals a password. | `TestUrlCredentials` in `tests/test_http_client.py` |
 | Every public module, class and function, dunders included, has a Google-style docstring (`Args:`, `Returns:`, types in parentheses); attributes get `#:` comments. | Review only (ruff's `D` rules are off) |
 | First-party imports are absolute: `from snaffle.exceptions import ...`. | Review only |
 | Fix lint and type findings instead of suppressing them. An unavoidable suppression names one rule: `# ty: ignore[<rule>]` or `# noqa: <code>`. | `ruff check` (`PGH004` for a bare `# noqa`). A bare `# ty: ignore` is review only. |

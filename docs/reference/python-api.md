@@ -44,7 +44,7 @@ The defaults are in the signature above.
 | --- | --- | --- |
 | `timeout` | `int` | Seconds to wait for a connection or between reads. Must be positive. The total request can take longer. |
 | `retries` | `int` | Attempt budget for each call to the default adapter, including the first attempt. Must be positive. Redirects start new calls. |
-| `verbose` | `bool` | Print the outgoing request, the response status and headers, and the underlying `requests` exception behind any failure, each prefixed `[VERBOSE]`. Snaffle hides the values of the `Authorization`, `Proxy-Authorization`, `Cookie` and `X-Api-Key` request headers and the `auth`, `cookies` and `proxies` arguments. Other values, including `data`, `params` and the URL, remain visible. |
+| `verbose` | `bool` | Print the outgoing request, the response status and headers, and the underlying `requests` exception behind any failure, each prefixed `[VERBOSE]`. Snaffle hides the values of the `Authorization`, `Proxy-Authorization`, `Cookie` and `X-Api-Key` request headers and the `auth`, `cookies` and `proxies` arguments, and leaves out the user name and password in a URL. Other values, including `data`, `params` and the rest of the URL with its query string, remain visible. |
 | `show_progress` | `bool` | Stream `GET` responses and draw a `tqdm` bar once `Content-Length` reaches `MIN_SIZE_FOR_PROGRESS`. A caller who passes `stream=True` opts out; see [`make_request`](#make_request). |
 | `session` | `requests.Session \| None` | The session to send through. `None` builds the pooled, retrying session described above. A session passed here is used exactly as it arrives; see below. |
 
@@ -259,6 +259,13 @@ original exception is attached as `__cause__`. It usually comes from `requests`.
 It comes from urllib3 when a host cannot be parsed or a retry cannot rewind the
 body. It can be a built-in exception such as `ValueError` when a reply is
 malformed or your upload generator fails.
+
+The message leaves out the user name and password of a URL. Where a parser
+quoted part of a URL that it could not read, the message can show `<redacted>`.
+The original exception is unchanged. Its text, its `request` and its `response`
+can still hold the full URL, so a full traceback can show the password. Log
+`str(error)` instead of the traceback if your URLs carry credentials. A query
+string is shown in both.
 
 ```python
 try:

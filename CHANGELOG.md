@@ -51,6 +51,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--verbose`. Previously an invalid name could reach the server and an
   error message could include a rejected credential.
 
+- Snaffle no longer shows the user name and password of a URL such as
+  `https://user:password@host/`. A 401 or a refused connection printed them
+  even without `--verbose`. They also appeared in the exception message, the
+  verbose request line and the progress label. The same now holds for a
+  redirect target or a proxy URL in an error message. The request still
+  sends them. The original exception on `__cause__` keeps the full URL, so a
+  Python traceback can still show it. Query strings stay visible. If you
+  logged such errors, check the logs and change the password.
+
+- On a terminal, the verbose request line now shows control characters in
+  the URL as `\xNN`. A URL from another program could previously use them to
+  retitle the window or clear the screen. Piped output is unchanged.
+
 ### Fixed
 
 - The source archive now includes the helpers, documentation and lockfile
