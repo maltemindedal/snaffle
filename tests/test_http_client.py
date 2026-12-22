@@ -1199,18 +1199,17 @@ class _AuthorizationHandler(_QuietHandler):
     """Records the path and `Authorization` header, and can redirect."""
 
     seen: ClassVar[list[tuple[str, str | None]]] = []
+    #: Where `/to` redirects.
+    target: ClassVar[str] = "/end"
 
     def do_GET(self) -> None:
-        """Redirects `/to?URL` to that URL and answers 200 for the rest."""
-        self.seen.append(
-            (self.path.partition("?")[0], self.headers.get("Authorization"))
-        )
-        path, _, target = self.path.partition("?")
-        if path != "/to":
+        """Redirects `/to` to `target` and answers 200 for the rest."""
+        self.seen.append((self.path, self.headers.get("Authorization")))
+        if self.path != "/to":
             self.send_body(200, b"ok")
             return
         self.send_response(302)
-        self.send_header("Location", target)
+        self.send_header("Location", self.target)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -1281,10 +1280,14 @@ class TestNetrc(_LocalServerTestCase):
             ("/end", "Bearer mine"),
             (f"{elsewhere}/end", self.from_netrc),
         ):
-            with self.subTest(target=target), HTTPClient() as client:
+            with (
+                self.subTest(target=target),
+                patch.object(_AuthorizationHandler, "target", target),
+                HTTPClient() as client,
+            ):
                 _AuthorizationHandler.seen.clear()
                 client.get(
-                    f"{self.base_url}/to?{target}",
+                    f"{self.base_url}/to",
                     headers={"Authorization": "Bearer mine"},
                 )
                 self.assertEqual(
