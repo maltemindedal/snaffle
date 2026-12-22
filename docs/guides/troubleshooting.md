@@ -124,6 +124,17 @@ add time too. In Python you can
 [disable retries and redirects](using-as-a-library.md#one-shot-uploads)
 separately. Check the server's state before repeating a write.
 
+The CLI has no limit for the whole request. A server can hold it for a long
+time with redirects and `Retry-After`. In a script or a scheduled job, set the
+limit from outside. Where the system has a `timeout` command, this stops the
+request after two minutes:
+
+```bash
+timeout 120 uv run snaffle GET https://slow.example.com
+```
+
+A stopped write may still have reached the server.
+
 ## `--progress` shows no bar
 
 Three possibilities:
