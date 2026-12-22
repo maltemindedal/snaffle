@@ -26,10 +26,11 @@ dependencies = ["requests>=2.34.2", "tqdm>=4.66.3", "urllib3>=2.8.1"]
 [project.optional-dependencies]
 # urllib3 negotiates these content encodings automatically once the codecs are
 # installed, so large text/JSON responses arrive materially smaller. These are
-# the packages urllib3 itself loads: brotli older than 1.2.0 cannot bound
-# decompression, and Python 3.14 has zstd in the standard library, so
+# the packages urllib3 itself loads. brotli before 1.2.0 cannot bound
+# decompression, and 1.2.1 fixes an out-of-bounds write in the decoder
+# (CVE-2026-111497). Python 3.14 has zstd in the standard library, so
 # backports-zstd is only needed before it.
-speedups = ["brotli>=1.2.0", "backports-zstd>=1.0.0; python_version < '3.14'"]
+speedups = ["brotli>=1.2.1", "backports-zstd>=1.0.0; python_version < '3.14'"]
 
 [project.scripts]
 # Points at `run`, not `cli:main`, so the console script gets the same

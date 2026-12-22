@@ -15,6 +15,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also fixes issues with proxy headers and the optional brotlicffi decoder.
   Run `uv sync --locked` in an updated clone to install the fix.
 
+- The `speedups` extra now requires brotli 1.2.1 or later. Version 1.2.0 has
+  an out-of-bounds write in its decoder
+  ([CVE-2026-111497](https://github.com/advisories/GHSA-9v8h-qqgm-4m35)).
+  A server could use a crafted compressed response to crash the client,
+  read its memory or possibly run code. An environment that already holds
+  1.2.0 keeps it until you update it. Run
+  `uv sync --locked --extra speedups` in an updated clone. In any other
+  environment, run `uv pip install --upgrade "brotli>=1.2.1"`. An
+  environment without a Brotli decoder is not affected.
+
+- The lockfile moves certifi from 2026.7.22 to 2026.11.20. The older version
+  trusts an emSign root certificate whose intermediate keys were compromised
+  ([CVE-2026-144304](https://github.com/certifi/python-certifi/security/advisories/GHSA-6q48-6c7w-9gw2)).
+  An attacker on the network path with one of those keys could intercept
+  HTTPS requests. Run `uv sync --locked` in an updated clone, with
+  `--extra speedups` if you use it. Installing the wheel does not replace an
+  older certifi, so run `uv pip install --upgrade certifi` in that
+  environment.
+
 - The default client stops on transport errors that urllib3 classifies as
   `other`, including TLS errors. Retrying them could repeat a write after
   the server had received it. A failure to establish a connection still
