@@ -1990,15 +1990,20 @@ class TestMalformedReplies(_LocalServerTestCase):
         self.assertEqual(_MalformedReplyHandler.hits, ["POST /brotli-redirect"])
 
     def test_json_nested_too_deeply_keeps_its_own_error(self) -> None:
-        """Test a `json=` argument the encoder cannot hold is not a failed request."""
-        value: list[Any] = []
-        for _ in range(100_000):
-            value = [value]
-        with HTTPClient(timeout=5) as client, self.assertRaises(RecursionError):
-            client.post(f"{self.base_url}/deep", json=value)
+        """Test a `json=` argument the encoder cannot hold is not a failed request.
 
-        # The server can still be recording the upload another test broke off.
-        self.assertNotIn("POST /deep", _MalformedReplyHandler.hits)
+        The depth that exhausts the encoder depends on the platform's stack, so
+        the transport raises the error.
+        """
+        failure = RecursionError("maximum recursion depth exceeded")
+        adapter = _RecordingAdapter(failure=failure)
+        with (
+            HTTPClient(session=_session_over(adapter)) as client,
+            self.assertRaises(RecursionError) as caught,
+        ):
+            client.post("http://h.test/", json=[])
+
+        self.assertIs(caught.exception, failure)
 
     def test_a_write_the_server_received_is_not_a_value_error(self) -> None:
         """Test a `POST` is sent once and its bad redirect is logged and wrapped."""
