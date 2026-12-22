@@ -7,15 +7,18 @@ import gzip
 import importlib.util
 import io
 import mmap
+import os
 import random
 import socket
 import socketserver
+import tempfile
 import threading
 import unittest
 import weakref
 from array import array
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, ClassVar, NoReturn, cast
 from unittest.mock import MagicMock, patch
 
@@ -1190,6 +1193,118 @@ class TestRedirectCredentials(unittest.TestCase):
             client.session.rebuild_auth(target, previous)
             self.assertNotIn("X-Api-Key", target.headers)
             self.assertEqual(target.headers["Authorization"], "Bearer test-token")
+
+
+class _AuthorizationHandler(_QuietHandler):
+    """Records the path and `Authorization` header, and can redirect."""
+
+    seen: ClassVar[list[tuple[str, str | None]]] = []
+    #: Where `/to` redirects.
+    target: ClassVar[str] = "/end"
+
+    def do_GET(self) -> None:
+        """Redirects `/to` to `target` and answers 200 for the rest."""
+        self.seen.append((self.path, self.headers.get("Authorization")))
+        if self.path != "/to":
+            self.send_body(200, b"ok")
+            return
+        self.send_response(302)
+        self.send_header("Location", self.target)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class TestNetrc(_LocalServerTestCase):
+    """An `Authorization` header the caller sets wins over `~/.netrc`.
+
+    `requests` replaces it with the entry for the host, without a message, so
+    the server would see another identity than the caller chose.
+    """
+
+    handler = _AuthorizationHandler
+    #: Basic credentials for netrc-user:synthetic and url-user:synthetic.
+    from_netrc = "Basic bmV0cmMtdXNlcjpzeW50aGV0aWM="
+    from_url = "Basic dXJsLXVzZXI6c3ludGhldGlj"
+
+    @override
+    def setUp(self) -> None:
+        """Points `requests` at a netrc file with an entry for the test server."""
+        _AuthorizationHandler.seen.clear()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name, "netrc")
+        path.write_text("machine 127.0.0.1 login netrc-user password synthetic\n")
+        environment = patch.dict(os.environ, NETRC=str(path))
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_an_explicit_header_is_sent(self) -> None:
+        """Test each way to set the header, and that the entry is used without one."""
+        with_user = self.base_url.replace("//", "//url-user:synthetic@")
+        cases: list[tuple[str, dict[Any, Any], str]] = [
+            (self.base_url, {"Authorization": "Bearer mine"}, "Bearer mine"),
+            (self.base_url, {"authorization": "Bearer mine"}, "Bearer mine"),
+            (self.base_url, {b"Authorization": b"Bearer mine"}, "Bearer mine"),
+            (self.base_url, {}, self.from_netrc),
+            (self.base_url, {"X-Trace": "1"}, self.from_netrc),
+            (self.base_url, {"Authorization": None}, self.from_netrc),
+            # Without an entry, requests lets the URL win over the header.
+            (with_user, {"Authorization": "Bearer mine"}, self.from_url),
+            (with_user, {}, self.from_netrc),
+        ]
+        for url, headers, expected in cases:
+            with self.subTest(url=url, headers=headers), HTTPClient() as client:
+                _AuthorizationHandler.seen.clear()
+                client.get(f"{url}/", headers=headers)
+                self.assertEqual(_AuthorizationHandler.seen, [("/", expected)])
+
+    def test_a_header_on_the_session_is_sent(self) -> None:
+        """Test a default header counts, and that `auth=` still wins over both."""
+        with HTTPClient() as client:
+            client.session.headers["Authorization"] = "Bearer mine"
+            client.get(f"{self.base_url}/")
+            client.get(f"{self.base_url}/", auth=("url-user", "synthetic"))
+
+        self.assertEqual(
+            _AuthorizationHandler.seen, [("/", "Bearer mine"), ("/", self.from_url)]
+        )
+
+    def test_a_redirect_keeps_the_header_at_its_host_only(self) -> None:
+        """Test the entry applies again once `requests` drops the header."""
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _AuthorizationHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        elsewhere = f"http://127.0.0.1:{server.server_port}"
+        for target, expected in (
+            ("/end", "Bearer mine"),
+            (f"{elsewhere}/end", self.from_netrc),
+        ):
+            with (
+                self.subTest(target=target),
+                patch.object(_AuthorizationHandler, "target", target),
+                HTTPClient() as client,
+            ):
+                _AuthorizationHandler.seen.clear()
+                client.get(
+                    f"{self.base_url}/to",
+                    headers={"Authorization": "Bearer mine"},
+                )
+                self.assertEqual(
+                    _AuthorizationHandler.seen,
+                    [("/to", "Bearer mine"), ("/end", expected)],
+                )
+
+    def test_the_callers_request_object_is_not_changed(self) -> None:
+        """Test a `Request` prepared through the session can be used again."""
+        request = requests.Request(
+            "GET", f"{self.base_url}/", headers={"Authorization": "Bearer mine"}
+        )
+        with HTTPClient() as client:
+            prepared = client.session.prepare_request(request)
+
+        self.assertEqual(prepared.headers["Authorization"], "Bearer mine")
+        self.assertIsNone(request.auth)
 
 
 class _UploadHandler(_QuietHandler):

@@ -14,7 +14,9 @@ Verbose request output also included the key.
 Redact that request header in verbose output for every client. In sessions
 Snaffle owns, use the Requests `rebuild_auth` hook to remove the header
 from the copied request when the scheme, host or effective port changes.
-Keep Requests in charge of its existing authentication and cookie rules.
+Keep Requests in charge of its existing authentication and cookie rules,
+with one exception: an `Authorization` header from the caller wins over
+`~/.netrc`, on the first request and on redirects that keep the header.
 The session sees each hop before the adapter starts any retries. Removing
 the key there also keeps it out of retries at the new origin.
 

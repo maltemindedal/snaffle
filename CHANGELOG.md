@@ -68,6 +68,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `Authorization` header you set now wins over a `~/.netrc` entry for the
+  host, with `-H` and in the default client. Previously the entry replaced it
+  without a message, so the server saw another identity than the one you
+  chose. The same holds after a redirect that keeps the header. Without the header the entry is still used. If you relied
+  on the entry, leave the header out. A session you provide keeps the
+  behaviour of `requests`.
+
 - The source archive now includes the helpers, documentation and lockfile
   needed to [run its tests](CONTRIBUTING.md#testing-a-source-archive).
   Previously the tests failed to import outside a checkout. The installed

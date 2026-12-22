@@ -7,6 +7,7 @@ of paying for a fresh handshake each time.
 
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from io import DEFAULT_BUFFER_SIZE
@@ -15,6 +16,10 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 import requests
 from requests.adapters import HTTPAdapter
+from requests.auth import HTTPBasicAuth
+from requests.sessions import merge_setting
+from requests.structures import CaseInsensitiveDict
+from requests.utils import get_auth_from_url
 from urllib3.exceptions import HTTPError
 from urllib3.response import BaseHTTPResponse
 from urllib3.util import parse_url
@@ -81,14 +86,19 @@ _QUOTED_PORT = re.compile(
 )
 
 
-def _is_secret_header(name: object) -> bool:
-    """Reports whether a request header called `name` carries a credential.
+def _header_name(name: object) -> str:
+    """Returns a header name as lower-case text.
 
     `requests` accepts a header name as `bytes`, which `str()` would turn into
     `"b'authorization'"`, so it is decoded first.
     """
     text = name.decode("latin-1") if isinstance(name, bytes) else str(name)
-    return text.lower() in _SECRET_HEADERS
+    return text.lower()
+
+
+def _is_secret_header(name: object) -> bool:
+    """Reports whether a request header called `name` carries a credential."""
+    return _header_name(name) in _SECRET_HEADERS
 
 
 def _redacted(kwargs: Mapping[str, Any]) -> dict[str, Any]:
@@ -218,20 +228,55 @@ def _origin(url: str) -> tuple[str | None, str | None, int | None]:
     return parsed.scheme, parsed.host, port
 
 
+def _auth_from_url(request: requests.PreparedRequest) -> requests.PreparedRequest:
+    """Applies the user name and password in the URL, if it has any.
+
+    `requests` does this when it finds no other credentials. Passed as `auth`,
+    it stops `requests` from looking in `~/.netrc` and changes nothing else.
+    """
+    credentials = get_auth_from_url(request.url or "")
+    return HTTPBasicAuth(*credentials)(request) if any(credentials) else request
+
+
 class _DefaultSession(requests.Session):
-    """Keep the caller's API key at its original destination."""
+    """Send the caller's credentials as given, and only where they belong."""
+
+    @_override
+    def prepare_request(self, request: requests.Request) -> requests.PreparedRequest:
+        """Keep an explicit `Authorization` header instead of a netrc entry."""
+        if self.trust_env and not request.auth and not self.auth:
+            headers = merge_setting(
+                request.headers, self.headers, dict_class=CaseInsensitiveDict
+            )
+            if any(_header_name(name) == "authorization" for name in headers or ()):
+                # The caller can use the original again.
+                request = copy.copy(request)
+                request.auth = _auth_from_url
+        return super().prepare_request(request)
 
     @_override
     def rebuild_auth(
         self, prepared_request: requests.PreparedRequest, response: requests.Response
     ) -> None:
-        """Remove the copied API key before sending a redirect to another origin."""
+        """Keep credentials where they were sent and drop them elsewhere.
+
+        A redirect to another origin loses the copied API key. `requests` decides
+        whether `Authorization` can stay. If it can, a netrc entry does not
+        replace it.
+        """
+        source = response.request.url
+        target = prepared_request.url
+        sent = prepared_request.headers.get("Authorization")
         super().rebuild_auth(prepared_request, response)
-        if "X-Api-Key" in prepared_request.headers:
-            source = response.request.url
-            target = prepared_request.url
-            if source is None or target is None or _origin(source) != _origin(target):
-                del prepared_request.headers["X-Api-Key"]
+        if source is None or target is None:
+            prepared_request.headers.pop("X-Api-Key", None)
+            return
+        if sent is not None and not self.should_strip_auth(source, target):
+            prepared_request.headers["Authorization"] = sent
+        if "X-Api-Key" in prepared_request.headers and _origin(source) != _origin(
+            target
+        ):
+            del prepared_request.headers["X-Api-Key"]
 
 
 @runtime_checkable
