@@ -601,7 +601,7 @@ class _CredentialHandler(_QuietHandler):
         if location is None:
             self.send_body(200 if self.path == "/ok" else 401, b"x" * 100)
             return
-        location = location.format(host=self.headers["Host"])
+        location = location.format(host=f"127.0.0.1:{self.connection.getsockname()[1]}")
         self.send_response(302)
         self.send_header("Location", location.encode().decode("latin-1"))
         self.send_header("Content-Length", "0")
