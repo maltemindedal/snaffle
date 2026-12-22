@@ -188,8 +188,8 @@ Redirects, retry attempts and backoff also add time. See
 
 ## Output format
 
-A successful request writes the status line, every response header, and the
-body. A JSON body is pretty-printed; other bodies are printed verbatim. So is
+Snaffle writes the status line, every response header, and the body. For a 4xx
+or 5xx status, an `Error:` line and an empty line come first. A JSON body is pretty-printed; other bodies are printed verbatim. So is
 JSON whose indentation alone would be many times the size of the body, because
 every line starts with four spaces per level of depth and a deeply nested body
 can need thousands of times its own size to print. Ordinary JSON never gets near
@@ -226,9 +226,9 @@ Response Body:
 | `2` | argparse rejected the command line and printed the usage. |
 
 The client calls `raise_for_status()` on the final response. A 4xx or 5xx
-status produces `Error: HTTP error occurred: ...` and exit `1`. A final
-`304 Not Modified` passes that check. If a reader closes the pipe early,
-the CLI exits `1` without printing a traceback.
+status prints `Error: HTTP error occurred: ...`, then the response, and exits
+`1`. A final `304 Not Modified` passes that check. If a reader closes the pipe
+early, the CLI exits `1` without printing a traceback.
 
 ```pycon
 >>> from requests import Response

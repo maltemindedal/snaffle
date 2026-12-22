@@ -127,6 +127,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI now prints the status, headers and body of a 4xx or 5xx response
+  after the `Error:` line. Previously it showed that line only, so a server's
+  explanation of what was wrong was lost. The line itself, its place on stdout
+  and exit status 1 are unchanged. A response can hold a secret, such as a
+  `Set-Cookie` header, so check the output before you share it.
+
 - Use `--no-redirects` to see the redirect response without sending a
   request to its destination. Check the status and `Location` before
   following it. This option leaves the retry policy unchanged.
@@ -520,9 +526,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0]
 
 - Initial release.
-
-[3.1.0]: https://github.com/maltemindedal/snaffle/releases/tag/v3.1.0
-[3.0.0]: https://github.com/maltemindedal/snaffle/releases/tag/v3.0.0
-[2.0.0]: https://github.com/maltemindedal/snaffle/releases/tag/v2.0.0
-[1.1.0]: https://github.com/maltemindedal/snaffle/releases/tag/v1.1.0
-[1.0.0]: https://github.com/maltemindedal/snaffle/releases/tag/v1.0.0

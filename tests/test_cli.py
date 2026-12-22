@@ -9,9 +9,10 @@ import subprocess
 import sys
 import unittest
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import requests
 from tests._isolation import setUpModule  # noqa: F401
 from typing_extensions import override
 
@@ -24,7 +25,7 @@ from snaffle.cli import (
     create_parser,
     main,
 )
-from snaffle.exceptions import HTTPClientError
+from snaffle.exceptions import HTTPClientError, ResponseError
 from snaffle.http_client import HTTPClient
 
 MAKE_REQUEST = "snaffle.http_client.HTTPClient.make_request"
@@ -356,6 +357,26 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertNotIn("\x1b", terminal.getvalue())
         self.assertIn("500 \\x1b[2J", terminal.getvalue())
+
+    @patch(MAKE_REQUEST)
+    def test_an_error_reply_cannot_drive_a_terminal(
+        self, mock_request: MagicMock
+    ) -> None:
+        """Test the headers and body of a 4xx reply are escaped too."""
+        response = self._build_response(
+            status_code=400, text="no \x1b[2J", headers={"x-evil": "\x1b[31mred"}
+        )
+        error = ResponseError("HTTP error occurred: 400")
+        error.__cause__ = requests.HTTPError(response=cast(requests.Response, response))
+        mock_request.side_effect = error
+
+        with patch("sys.stdout", new=_Terminal()) as terminal:
+            exit_code = main(["GET", "https://api.example.com"])
+
+        self.assertEqual(exit_code, 1)
+        self.assertNotIn("\x1b", terminal.getvalue())
+        self.assertIn("x-evil: \\x1b[31mred", terminal.getvalue())
+        self.assertIn("no \\x1b[2J", terminal.getvalue())
 
     def test_usage_line_is_stable_across_entry_points(self) -> None:
         """Test help output names the command, not whatever launched it."""

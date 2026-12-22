@@ -2,14 +2,12 @@
 
 ## Supported versions
 
-Security fixes go into the latest release only; earlier versions do not get
-backports. Snaffle is not on PyPI, so updating means pulling `main` and running
-`uv sync --locked` again.
+Only the current `main` gets security fixes. Snaffle has no tagged releases and
+is not on PyPI, so updating means pulling `main` and running `uv sync --locked`
+again. Earlier commits do not get backports.
 
-| Version | Supported |
-| --- | --- |
-| 3.1.x | Yes |
-| < 3.1 | No |
+The version number does not change with each fix, so it cannot show whether a
+copy has one. The commit of your clone can (`git rev-parse HEAD`).
 
 ## Transport security
 
@@ -39,15 +37,15 @@ on this repository.
 
 Include what you can of:
 
-- The Snaffle version (`uv run python -c "import snaffle; print(snaffle.__version__)"`),
-  the Python version, and the operating system.
+- The commit of your clone (`git rev-parse HEAD`), the Python version, and the
+  operating system.
 - The command line or a minimal script that reproduces the problem, and the
   server response it needs, if any.
 - What an attacker gains: who they have to be (the server, a redirect target,
   someone on the network) and what they can read, change, or exhaust.
 
-A confirmed vulnerability is fixed in a new release, and its `CHANGELOG.md`
-entry describes it under a `Security` heading.
+A confirmed vulnerability is fixed on `main`, and its `CHANGELOG.md` entry
+describes it under a `Security` heading.
 
 ## Scope
 

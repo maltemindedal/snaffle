@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, TypedDict
 
 from snaffle._terminal import for_stdout
-from snaffle.exceptions import HTTPClientError
+from snaffle.exceptions import HTTPClientError, ResponseError
 
 if TYPE_CHECKING:
     # Type-only, so the help paths still avoid importing the HTTP stack.
@@ -218,7 +218,13 @@ def _emit_response(response: requests.Response) -> None:
     parts = [f"Status Code: {response.status_code}\n", "\nHeaders:\n"]
     parts.extend(f"{key}: {value}\n" for key, value in response.headers.items())
 
-    text = response.text
+    try:
+        text = response.text
+    except OSError:
+        # With `--progress`, the body of an error response can break off after
+        # the client has reported its status. Requests read errors are OSErrors.
+        text = ""
+        parts.append("\nError: the response body could not be read\n")
     if text.strip():
         parts.append("\nResponse Body:\n")
         parts.append(_pretty(text))
@@ -365,6 +371,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not getattr(args, "data", None):
             raise
         print("Error: Data nested too deeply")
+        return 1
+    except ResponseError as error:
+        print(for_stdout(f"Error: {error}"))
+        # The body often says what was wrong with the request. The client read
+        # it before it closed the session.
+        response = getattr(error.__cause__, "response", None)
+        if response is not None:
+            print()
+            _emit_response(response)
         return 1
     except (ValueError, HTTPClientError) as error:
         # json.JSONDecodeError is a ValueError, so it must be caught above this.

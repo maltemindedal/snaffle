@@ -95,7 +95,7 @@ Public API and versions:
 | Define each public name in its documented module. | `tests/test_guard_public_modules.py` |
 | A lazy public name is in `__all__`, the `TYPE_CHECKING` block, `__getattr__` and the docstring list in `src/snaffle/__init__.py`. | `tests/test_guard_init_lists.py` |
 | The defaults the CLI help states are the client's. | `test_the_default_timeout_is_the_clients`, `test_the_stated_progress_threshold_is_the_clients` in `tests/test_cli.py` |
-| The version lives only in `pyproject.toml`. A release bumps it, runs `uv lock`, dates the `CHANGELOG.md` `[Unreleased]` section (with its link reference) below a fresh empty one, and updates the table in `SECURITY.md`. | Review only. `uv sync --locked` fails on a stale `uv.lock`. |
+| The version lives only in `pyproject.toml`. A release bumps it, runs `uv lock`, and dates the `CHANGELOG.md` `[Unreleased]` section below a fresh empty one. `main` is the only channel: there are no tags or published packages. | Review only. `uv sync --locked` fails on a stale `uv.lock`. |
 
 Docs and changelog:
 

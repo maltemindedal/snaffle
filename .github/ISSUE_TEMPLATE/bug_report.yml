@@ -5,10 +5,10 @@ body:
   - type: input
     id: version
     attributes:
-      label: Snaffle version
+      label: Snaffle commit
       description: >-
-        Output of `uv run python -c "import snaffle; print(snaffle.__version__)"`.
-        If you run an unreleased commit of `main`, give the commit too.
+        Output of `git rev-parse HEAD` in your clone. The version number does
+        not change with each fix.
     validations:
       required: true
   - type: input
